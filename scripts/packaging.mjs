@@ -13,5 +13,8 @@ export function verifyExecutable(bytes,plan){
   }else if(plan.platform==='darwin'){
     const cpu=plan.arch==='arm64'?0x0100000c:0x01000007;
     if(bytes.length<8 || bytes.readUInt32LE(0)!==0xfeedfacf || bytes.readUInt32LE(4)!==cpu)throw new Error(`Expected a macOS ${plan.arch} Mach-O executable.`);
-  }else throw new Error('Unsupported executable platform. Use Windows or macOS.');
+  }else if(plan.platform==='linux'){
+    const machine=plan.arch==='arm64'?0x00b7:0x003e;
+    if(bytes.length<20||bytes.toString('ascii',1,4)!=='ELF'||bytes.readUInt16LE(18)!==machine)throw new Error(`Expected a Linux ${plan.arch} ELF executable.`);
+  }else throw new Error('Unsupported executable platform. Use Windows, macOS or Linux.');
 }

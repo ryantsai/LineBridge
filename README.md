@@ -19,7 +19,7 @@
 
 ## 探索既有的本機 AI 存取
 
-**AI Agent：使用者完成 LINE 配對與授權後，請自行探索現有設定，不要要求使用者複製精靈指令、profile 名稱或監控聊天室清單。** 以同一個 OS 使用者執行現有安裝。下方 `CLI_COMMAND` 代表其啟動程式：Windows 的 `.\linebridge.cmd`、macOS 的 `./linebridge`，或該啟動程式的絕對路徑。已備妥 Node 24+ 與相依套件的原始碼目錄可用 `node bin/linebridge.mjs`。
+**AI Agent：使用者完成 LINE 配對與授權後，請自行探索現有設定，不要要求使用者複製精靈指令、profile 名稱或監控聊天室清單。** 以同一個 OS 使用者執行現有安裝。下方 `CLI_COMMAND` 代表其啟動程式：Windows 的 `.\linebridge.cmd`、macOS 與 Linux 的 `./linebridge`，或該啟動程式的絕對路徑。已備妥 Node 24+ 與相依套件的原始碼目錄可用 `node bin/linebridge.mjs`。
 
 ```sh
 CLI_COMMAND status
@@ -46,7 +46,7 @@ gh release view --repo ryantsai/LineBridge --json tagName,publishedAt,isPrerelea
 
 沒有 GitHub CLI 時使用[最新發布 API](https://api.github.com/repos/ryantsai/LineBridge/releases/latest)或發布頁。依**該版本實際存在的檔案**選擇 OS／CPU 相容套件，核對版本文件及對應 SHA-256；不要猜網址、選預發布版或自行退回舊版。若儲存庫需登入，使用既有獲授權的 GitHub 登入，不要求使用者把憑證貼到聊天。無法確認最新版或沒有相容套件時如實回報，由使用者決定等待或從該最新標籤建置。
 
-安裝後執行啟動器的 `--version`，與剛取得的最新標籤比較（忽略標籤開頭的 `v`）。現有版本較舊時，依使用者授權先停止舊程式並升級；保留**相同 OS 使用者、資料目錄與加密主金鑰**。Windows 預設資料在 `%LOCALAPPDATA%/LineBridgeData`，macOS 在 `~/Library/Application Support/LineBridge`；既有自訂目錄須沿用。
+安裝後執行啟動器的 `--version`，與剛取得的最新標籤比較（忽略標籤開頭的 `v`）。現有版本較舊時，依使用者授權先停止舊程式並升級；保留**相同 OS 使用者、資料目錄與加密主金鑰**。Windows 預設資料在 `%LOCALAPPDATA%/LineBridgeData`，macOS 在 `~/Library/Application Support/LineBridge`，Linux 在 `$XDG_DATA_HOME/LineBridge`，未設定時為 `~/.local/share/LineBridge`；既有自訂目錄須沿用。
 
 ## 平台相容性與 AI 連線
 
@@ -56,8 +56,9 @@ gh release view --repo ryantsai/LineBridge --json tagName,publishedAt,isPrerelea
 | --- | --- | --- |
 | Windows | x64；仍受支援的 Windows 10／11 或 Server 2016+；系統匣需要 **.NET Framework 4.8**。沒有原生 Windows ARM64 套件。 | `linebridge.cmd`；DPAPI 需同一位目前使用者的已載入 Windows profile，以及 Windows PowerShell。 |
 | macOS | Apple Silicon `arm64` 與 Intel `x64` 建置目標；仍受支援的 macOS 13.5+。只選最新發布中實際提供的對應架構套件。 | `linebridge`；Keychain 須可存取且已解鎖，需 `/usr/bin/security`；必要的 OS 許可提示由使用者確認。 |
+| Linux | x64 與 arm64 建置目標；glibc 架構的 Linux 發行版。沒有系統匣，只能 headless `serve`。 | `linebridge`；本機 CLI profile 需要 Secret Service（`/usr/bin/secret-tool`，例如 gnome-keyring），詳見[憑證需求](CLI.md#credentials)。 |
 
-macOS 用 `uname -s` 與 `uname -m` 辨識；`x86_64` 對應 `x64`，`arm64`／`aarch64` 對應 `arm64`。Windows PowerShell 可查 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture`。上述是目前建置需求；仍須核對最新發布的說明、實際套件與 `build-info.json`，**可建置不等於該平台已有最新版下載檔案**。缺少對應套件就回報，不下載舊版替代。
+macOS 用 `uname -s` 與 `uname -m` 辨識；`x86_64` 對應 `x64`，`arm64`／`aarch64` 對應 `arm64`。Linux 同樣用 `uname -s` 與 `uname -m` 辨識；`x86_64` 對應 `x64`，`aarch64` 對應 `arm64`。Windows PowerShell 可查 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture`。上述是目前建置需求；仍須核對最新發布的說明、實際套件與 `build-info.json`，**可建置不等於該平台已有最新版下載檔案**。缺少對應套件就回報，不下載舊版替代。
 
 - **Dot 與 Mac：**[OpenAI 的 Dot 文件](https://learn.chatgpt.com/docs/dots/computers-and-apps)說明 Dot 能在已連接的電腦建立本機 Work／Codex 工作；[Computer Use 文件](https://learn.chatgpt.com/docs/computer-use)明列 macOS／Windows。這些文件支持 Mac 本機工作流程，但每次仍須確認帳號可用功能與實際終端機權限。在使用者的 ChatGPT 桌面程式開啟 Dot → Computers → Your computer → Allow access 並確認，保持程式開啟、登入及主機連網。Dot 授權與 Codex Remote／Work Sync 分開；可用性受方案、工作區設定與逐步推出影響。需要 Mac GUI 操作時，另外依提示授予螢幕錄製與輔助使用權限。[本機存取設定](https://learn.chatgpt.com/docs/enterprise/cloud-local-access)。
 
@@ -69,17 +70,17 @@ macOS 用 `uname -s` 與 `uname -m` 辨識；`x86_64` 對應 `x64`，`arm64`／`
 
 接收與封存和 AI 工作分開：Dot **依使用者當次要求**讀取、摘要或執行動作，只有使用者明確指定週期排程時才設定定期工作。安裝與聊天室監聽不會自動建立定期 AI 摘要或動作；傳送仍須遵守下方的收件對象與確切內容授權。LineBridge 是非官方橋接程式，不是 ChatGPT 原生的官方 LINE 連接器。只有雲端環境的 Agent 需要另行可達的 HTTPS 閘道與已授權憑證，見[遠端連線](CONNECTIONS.md)；本機設定不會自動建立這種遠端存取。
 
-Windows 使用下方的隱藏 `Start-Process`，macOS 使用 `nohup`；兩者均是背景程序，不是含自動重啟／開機啟動的系統服務。所有平台的 LINE 手機配對與權限確認仍由使用者完成。
+Windows 使用下方的隱藏 `Start-Process`，macOS 與 Linux 使用 `nohup`；兩者均是背景程序，不是含自動重啟／開機啟動的系統服務。所有平台的 LINE 手機配對與權限確認仍由使用者完成。
 
 ## 本機安裝與背景啟動
 
-**下載與首次開啟：**從[最新發布的實際資產](https://github.com/ryantsai/LineBridge/releases/latest)選擇 Windows x64 ZIP 或相符的 macOS arm64／x64 tar.gz，並取得對應的校驗檔與建置資訊。建置目標不保證已有下載；缺少相符套件時先回報，再由使用者決定是否從原始碼建置。Windows 系統匣需要 [.NET Framework 4.8 runtime](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48)，缺少時先由使用者安裝 Microsoft 官方元件（可能需要系統管理員權限與重新啟動）。Windows 程式未簽章，可能顯示 SmartScreen／未知發行者提示；Mac 程式只有 ad-hoc 簽章，未經 Developer ID 簽署或 Apple 公證，可能被 Gatekeeper 阻擋。先核對官方來源與 SHA-256，再由使用者處理必要的首次開啟提示；不要關閉系統安全保護，也不要宣稱可完全無人安裝。
+**下載與首次開啟：**從[最新發布的實際資產](https://github.com/ryantsai/LineBridge/releases/latest)選擇 Windows x64 ZIP、相符的 macOS arm64／x64 tar.gz 或 Linux x64／arm64 tar.gz，並取得對應的校驗檔與建置資訊。建置目標不保證已有下載；缺少相符套件時先回報，再由使用者決定是否從原始碼建置。Windows 系統匣需要 [.NET Framework 4.8 runtime](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48)，缺少時先由使用者安裝 Microsoft 官方元件（可能需要系統管理員權限與重新啟動）。Windows 程式未簽章，可能顯示 SmartScreen／未知發行者提示；Mac 程式只有 ad-hoc 簽章，未經 Developer ID 簽署或 Apple 公證，可能被 Gatekeeper 阻擋。先核對官方來源與 SHA-256，再由使用者處理必要的首次開啟提示；不要關閉系統安全保護，也不要宣稱可完全無人安裝。
 
-**Windows 與 macOS 可攜式套件包含輕量系統匣程式。**開啟 `LineBridge.exe`（Windows）、`LineBridge.app`（macOS），或執行 `linebridge tray`。程式會啟動需要認證的背景服務，或連接同一資料目錄下已驗證的既有服務，並以預設瀏覽器開啟實際管理網址。選單提供 **Open LineBridge**、**Quit tray (keep service running)**（只關閉系統匣，服務繼續執行）與 **Stop service and quit**（停止服務並結束）。請保留完整解壓縮目錄。僅支援 Windows 與 macOS，不再支援 Linux。單獨執行 `serve` 不會顯示系統匣圖示；不再使用 Tauri 視窗或獨立桌面安裝程式。從舊 Tauri 版遷移時，先結束舊程式，再以相同資料目錄啟動可攜式服務，保留資料與加密金鑰。
+**Windows 與 macOS 可攜式套件包含輕量系統匣程式。**開啟 `LineBridge.exe`（Windows）、`LineBridge.app`（macOS），或執行 `linebridge tray`。程式會啟動需要認證的背景服務，或連接同一資料目錄下已驗證的既有服務，並以預設瀏覽器開啟實際管理網址。選單提供 **Open LineBridge**、**Quit tray (keep service running)**（只關閉系統匣，服務繼續執行）與 **Stop service and quit**（停止服務並結束）。請保留完整解壓縮目錄。Linux 沒有系統匣，只能以 headless `serve` 執行。單獨執行 `serve` 不會顯示系統匣圖示；不再使用 Tauri 視窗或獨立桌面安裝程式。從舊 Tauri 版遷移時，先結束舊程式，再以相同資料目錄啟動可攜式服務，保留資料與加密金鑰。
 
 埠衝突時安全地停止啟動，不會自動換埠。可對 `serve` 或 `tray` 指定 `--admin-port PORT --gateway-port PORT`，另保留 gateway + 1 給連接器健康檢查，並用 `status` 核對實際埠。連接既有服務的系統匣沿用其埠。更改閘道埠後，需更新或重新登錄綁定網址的 CLI profile 及通道設定。系統匣啟動錯誤記錄在資料目錄的 `service.stderr.log`。
 
-優先使用最新發布的**可攜式 CLI 套件**：下載、驗證對應 `SHA256SUMS`，再完整解壓縮至使用者可寫入的持久目錄。保留啟動器、`runtime`、`app`；不需另裝 Node／npm，必要系統元件已具備時，解壓縮與執行不需系統管理員權限。Windows 用 `Get-FileHash PATH -Algorithm SHA256`，macOS 用 `shasum -a 256 PATH` 比對。[平台與 OS 要求](PACKAGING.md#portable-cli-and-service-bundles)只代表可建置的平台，不保證最新發布包含每種套件。
+優先使用最新發布的**可攜式 CLI 套件**：下載、驗證對應 `SHA256SUMS`，再完整解壓縮至使用者可寫入的持久目錄。保留啟動器、`runtime`、`app`；不需另裝 Node／npm，必要系統元件已具備時，解壓縮與執行不需系統管理員權限。Windows 用 `Get-FileHash PATH -Algorithm SHA256`，macOS 用 `shasum -a 256 PATH`，Linux 用 `sha256sum PATH` 比對。[平台與 OS 要求](PACKAGING.md#portable-cli-and-service-bundles)只代表可建置的平台，不保證最新發布包含每種套件。
 
 `serve` 本身在前景執行；背景模式需由作業系統啟動程序。以下範例以**已驗證的完整解壓縮目錄**取代 `PATH_TO_EXTRACTED_BUNDLE`。先確認沒有既有服務。已有自訂資料目錄或埠時，對 `serve`、`status`、`stop` 沿用相應選項。
 
@@ -106,9 +107,18 @@ nohup "$bundle/linebridge" serve --require-token \
 "$bundle/linebridge" status
 ```
 
+Linux（需最新發布有相容套件；只有 headless `serve`，沒有系統匣）：
+
+```sh
+bundle="/ABSOLUTE/PATH_TO_EXTRACTED_BUNDLE"
+nohup "$bundle/linebridge" serve --require-token \
+  > "$bundle/service.stdout.log" 2> "$bundle/service.stderr.log" < /dev/null &
+"$bundle/linebridge" status
+```
+
 啟動是非同步操作；在有限期限內重查 `status`，確認 `status: running`、版本、資料目錄及實際埠，不能只以程序已建立當作成功。預設管理畫面為 `http://127.0.0.1:3210`，AI 閘道為 `http://127.0.0.1:3211`。不要使用 `--trust-local` 取消認證，也不要暴露管理畫面。背景程序不是系統服務，沒有自動重啟或開機啟動，登出／重開機後不保證繼續執行；需要持續運作或排程時，另依使用者指示設定。
 
-停止時使用同一個套件的 `linebridge.cmd stop`（Windows）或 `linebridge stop`（macOS，含完整路徑），再確認 `status: stopped`。已有可攜式服務時直接使用精靈提供的內建 CLI，無需再安裝。只有最新發布中的 npm `.tgz` 或原始碼方案需要 Node.js 24+；[替代安裝與 CLI](CLI.md)。
+停止時使用同一個套件的 `linebridge.cmd stop`（Windows）或 `linebridge stop`（macOS／Linux，含完整路徑），再確認 `status: stopped`。已有可攜式服務時直接使用精靈提供的內建 CLI，無需再安裝。只有最新發布中的 npm `.tgz` 或原始碼方案需要 Node.js 24+；[替代安裝與 CLI](CLI.md)。
 
 更新前使用 `shutdown` 可一次關閉該資料目錄的桌面／系統匣及服務，並抑制維護期間的自動啟動；更新完成後須明確 `serve --resume`。逾時不等於已關閉，不會強制終止無關程序。此流程不變更受保護憑證、授權或傳送紀錄。
 
@@ -116,10 +126,10 @@ nohup "$bundle/linebridge" serve --require-token \
 
 1. 用舊啟動器執行 `status --data-dir DATA_DIR`，記錄實際版本、**絕對資料路徑**、管理埠、閘道埠、認證方式及既有啟動參數；資料指令使用的 profile 名稱也要保留。未指定資料目錄時先用 `status` 確認，舊安裝可能沿用不同預設路徑，不要猜測。保留舊版完整套件，將已驗證 SHA-256 的新版解壓至另一個目錄。
 2. 支援維護關閉的版本使用 `shutdown --data-dir DATA_DIR --instance STATUS_INSTANCE --timeout-ms 30000`，等待 exit 0 且 `status: stopped, maintenance: true`，確認桌面、服務、worker、埠與資料鎖都已釋放。逾時保留維護標記，可重試，但不可開始覆蓋或複製執行中的 SQLite。第一次從尚未支援此指令的版本升級，仍需一次性執行舊版 `stop` 並退出系統匣。詳見 [CLI 維護交接](CLI.md#維護關閉與更新後恢復)。
-3. 將**整個已停止的資料目錄**複製至新的、受保護且位於來源目錄之外的備份目錄。至少核對 `bridge.sqlite` 與配套的 `vault-key.dpapi`（Windows）或 `vault-key.bin`（macOS）；若仍有 `bridge.sqlite-wal`／`bridge.sqlite-shm`，一併保留。核對來源與備份的檔案清單、大小及 SHA-256，不要只備份資料庫。Windows CLI profile 在 `%LOCALAPPDATA%/LineBridgeClient` 或 `LINE_BRIDGE_CLIENT_CONFIG`，須另備份其加密檔；macOS CLI profile 位於同一使用者的 Keychain，資料目錄副本不包含它。不要匯出明文秘密。下方連結提供 Windows／macOS 複製與驗證指令。
+3. 將**整個已停止的資料目錄**複製至新的、受保護且位於來源目錄之外的備份目錄。至少核對 `bridge.sqlite` 與配套的 `vault-key.dpapi`（Windows）或 `vault-key.bin`（macOS／Linux）；若仍有 `bridge.sqlite-wal`／`bridge.sqlite-shm`，一併保留。核對來源與備份的檔案清單、大小及 SHA-256，不要只備份資料庫。Windows CLI profile 在 `%LOCALAPPDATA%/LineBridgeClient` 或 `LINE_BRIDGE_CLIENT_CONFIG`，須另備份其加密檔；macOS CLI profile 位於同一使用者的 Keychain，資料目錄副本不包含它；Linux CLI profile 存於同一使用者的 Secret Service（例如 gnome-keyring），資料目錄副本也不包含它，須以 OS 備份方式處理，無法直接複製檔案。不要匯出明文秘密。下方連結提供 Windows／macOS 複製與驗證指令。
 4. 有維護標記時，先以新版 `serve --resume --require-token --data-dir DATA_DIR --admin-port ADMIN_PORT --gateway-port GATEWAY_PORT` 明確恢復，或在原背景啟動方式的 `serve` 加上 `--resume`；沿用原認證設定。成功啟動才清除標記，之後可用 `tray --data-dir DATA_DIR` 附加系統匣。沿用相同 OS 使用者、資料路徑及埠。`--version` 應符合下載版本；在有限期限內確認 `status` 的實際服務版本、路徑、埠與認證，再以原有 profile 執行 `accounts`／`chats`，確認原有帳號、聊天室、封存與每個串流的健康狀態。雲端連線可能需重新啟動；Quick Tunnel 網址可能改變，須重驗遠端存取。
 5. 升級失敗時先停止新版並確認程序結束，將升級後資料目錄**改名保留**，在原路徑放回完整且已驗證的升級前備份，再以舊版完整套件及原參數啟動。不要把舊資料庫覆蓋進仍含新 WAL 的目錄，也不要讓舊程式直接讀取新版遷移後資料庫。回復會捨棄備份後的訊息、游標、設定及授權變更；若曾更改授權，先核對到期／撤銷狀態與現有 profile，再恢復 AI 存取。
-6. 這是**同一台電腦、同一 OS 使用者**的回復流程。Windows DPAPI 與 macOS Keychain 不保證搬到另一使用者／電腦後可用，跨 OS vault 也不能直接使用。內建 `backups/before-archive-*.sqlite` 只是特定舊版封存遷移前的資料庫備份，不會每次升級建立，也不含 vault 或 CLI profile，不能代替上述完整備份。
+6. 這是**同一台電腦、同一 OS 使用者**的回復流程。Windows DPAPI、macOS Keychain 與 Linux Secret Service 的憑證不保證搬到另一使用者／電腦後可用，跨 OS vault 也不能直接使用。內建 `backups/before-archive-*.sqlite` 只是特定舊版封存遷移前的資料庫備份，不會每次升級建立，也不含 vault 或 CLI profile，不能代替上述完整備份。
 
 [詳細備份／回復指令與檔案範圍](PACKAGING.md#upgrade-backup-and-rollback)。
 
@@ -138,7 +148,7 @@ nohup "$bundle/linebridge" serve --require-token \
 1. 初次透過本機管理畫面設定時，先嘗試使用**使用者電腦上的 Computer Use 開啟預設瀏覽器**，前往 `http://localhost:3210/`；埠號須換成 `status` 確認的實際管理埠，不是 AI 閘道埠，並確認設定頁已載入。若沒有 Computer Use 或無法開啟，明確告訴使用者：「請開啟瀏覽器，將 `http://localhost:3210/` 複製貼到網址列，再按 Enter。」以行內程式碼或程式碼區塊列出含實際埠號的完整網址，不要只提供可點擊的 Markdown 連結；已有使用者回報 ChatGPT app 的 Dot 無法直接開啟 localhost 連結。若 `localhost` 無法載入，改試或提供相同實際管理埠的 `http://127.0.0.1:3210/`。系統匣的 Open LineBridge 也會在瀏覽器開啟同一個管理畫面。**讓使用者完成手機 LINE 配對**、選擇聊天室，並核對帳號與聊天室名稱／ID。
 2. 本機精靈會要求明確確認**讀取 + 傳送**，再建立 90 天的專用 CLI profile、開始接收與加密封存。若使用者只要讀取，改用「AI 存取」頁的手動流程建立窄範圍 read grant。
 3. 依上方步驟執行 `discover` 取得既有 CLI 路徑與 profile；精靈的連線說明是選用備援。使用**完整 CLI 執行方式與原樣 `--profile`**，保留路徑、引號及 PowerShell 的 `&`。不要猜 profile 名稱，或混用 API 金鑰標籤、`default` 與其他 profile。
-4. profile 自動存於 Windows DPAPI 或 macOS Keychain。儲存區鎖定／不可用時交由使用者處理，不改用明文、不複製秘密到聊天。[憑證需求與手動流程](CLI.md#credentials)。
+4. profile 自動存於 Windows DPAPI、macOS Keychain 或 Linux Secret Service（`/usr/bin/secret-tool`）。儲存區鎖定／不可用時交由使用者處理，不改用明文、不複製秘密到聊天。[憑證需求與手動流程](CLI.md#credentials)。
 
 精靈的聊天室清單可依名稱、類型或 ID 搜尋，篩選不會取消已勾選的聊天室。選用「自動加入新聊天室」並確認後，監聽期間會依自動更新間隔探索新的一對一、群組與 OpenChat，加入本機 profile 的讀取 + 傳送授權並封存新訊息。目前未勾選的聊天室仍排除在外；停止監聽、帳號離線或授權撤銷／到期時不會自動加入新聊天室。
 
@@ -165,7 +175,7 @@ CLI_COMMAND events --profile PROFILE_NAME --account ACCOUNT_ID --after 0 --limit
 - **有限讀取：**`read`／`refresh` 每頁最多 100 則。Talk 只取近期訊息，OpenChat 用回傳游標讀取有限頁面。核對 `coverage`、`upstreamError`、本機備援；不能宣稱全部歷史、全部聊天室或 LINE 原生「未讀」。
 - **搜尋與事件分頁：**搜尋只含已封存的可解密文字，不含附件或未捕捉訊息。`hasMore: true` 時維持查詢／篩選，以 `--before NEXT_BEFORE` 繼續，`NEXT_BEFORE` 取自 `nextBefore`；**空結果頁也要繼續**。`events` 保存 `cursor`，下次用 `--after EVENTS_CURSOR`。這些指令不會自動持續輪詢或建立 AI 排程。[分頁與結束代碼](CLI.md#commands-and-pagination)、[搜尋限制](SEARCH.md)。
 
-資料指令提供 JSON 標準輸出，結果可能含私人聊天內容。MCP 使用閘道 `/mcp` 的無狀態 Streamable HTTP；HTTP 使用 `/api/v1`。同一台 Windows／Mac 上可用 `linebridge codex preview` → `install`，明確選擇專案或使用者範圍，確認預覽後安裝 Codex MCP；`linebridge mcp` stdio 轉接器沿用既有受保護 profile，不複製 token，預設只開放讀取工具。另提供 `verify` 與需預覽確認的 `uninstall`。[Codex 安裝、驗證與移除](CODEX.md)。這不會替雲端 Dot 註冊直接 MCP 存取。遠端須使用 HTTPS、窄範圍到期 token，必要時加上 Cloudflare Access 憑證；本機精靈 profile 不能透過通道使用。[MCP 用戶端設定與主機限制](CONNECTIONS.md#mcp-client-setup)、[OpenAPI](openapi.json)。
+資料指令提供 JSON 標準輸出，結果可能含私人聊天內容。MCP 使用閘道 `/mcp` 的無狀態 Streamable HTTP；HTTP 使用 `/api/v1`。同一台 Windows／Mac／Linux 上可用 `linebridge codex preview` → `install`，明確選擇專案或使用者範圍，確認預覽後安裝 Codex MCP；`linebridge mcp` stdio 轉接器沿用既有受保護 profile，不複製 token，預設只開放讀取工具。另提供 `verify` 與需預覽確認的 `uninstall`。[Codex 安裝、驗證與移除](CODEX.md)。這不會替雲端 Dot 註冊直接 MCP 存取。遠端須使用 HTTPS、窄範圍到期 token，必要時加上 Cloudflare Access 憑證；本機精靈 profile 不能透過通道使用。[MCP 用戶端設定與主機限制](CONNECTIONS.md#mcp-client-setup)、[OpenAPI](openapi.json)。
 
 ## 傳送與故障處理
 

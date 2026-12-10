@@ -44,14 +44,14 @@ Run on your PC and expose only the AI gateway through a tunnel.
 async function main(){
   const {values,positionals}=parseArgs({allowPositionals:true,options:{'data-dir':{type:'string'},'admin-port':{type:'string'},'gateway-port':{type:'string'},'require-token':{type:'boolean'},'trust-local':{type:'boolean'},instance:{type:'string'},'timeout-ms':{type:'string'},resume:{type:'boolean'},version:{type:'boolean'},help:{type:'boolean'}}});
   if(values.help){console.log(help);return;}if(values.version){console.log(VERSION);return;}
-  if(!['win32','darwin'].includes(process.platform))throw new Error('LineBridge supports Windows and macOS only.');
+  if(!['win32','darwin','linux'].includes(process.platform))throw new Error('LineBridge supports Windows, macOS and Linux.');
   if(Number(process.versions.node.split('.')[0])<24)throw new Error('LineBridge requires Node.js 24 or newer.');
   const command=positionals[0]??'serve';if(positionals.length>1||!['serve','tray','status','stop','shutdown'].includes(command))throw new Error('Use linebridge serve, tray, status, stop or shutdown. See --help.');
   if(values.resume&&command!=='serve'||command!=='shutdown'&&(values.instance!==undefined||values['timeout-ms']!==undefined))throw new Error('--resume is for serve; --instance and --timeout-ms are for shutdown.');
   if(command==='shutdown'&&['admin-port','gateway-port','require-token','trust-local'].some(key=>values[key]!==undefined))throw new Error('shutdown uses verified instance metadata. Use --data-dir, --instance and --timeout-ms only.');
   if(command==='tray'){
     if(values['trust-local'])throw new Error('The tray starts services with authentication required.');
-    if(!['win32','darwin'].includes(process.platform))throw new Error('The tray is available in Windows/macOS portable bundles. Linux is unsupported.');
+    if(!['win32','darwin'].includes(process.platform))throw new Error('The tray is available in Windows/macOS portable bundles only. On Linux, run headless serve instead.');
     const bundle=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
     const binary=join(bundle,process.platform==='win32'?'LineBridge.exe':'LineBridge.app/Contents/MacOS/LineBridge');
     try{await access(binary);}catch{throw new Error('Tray launcher not found. Use a complete Windows/macOS portable bundle.');}
@@ -95,8 +95,8 @@ async function main(){
   if(!response.ok)throw new Error('The service could not be stopped.');
   console.log(JSON.stringify({status:'stopping',dataDir}));
 }
-if(!['win32','darwin'].includes(process.platform)) {
-  console.error('LineBridge supports Windows and macOS only.');process.exitCode=1;
+if(!['win32','darwin','linux'].includes(process.platform)) {
+  console.error('LineBridge supports Windows, macOS and Linux.');process.exitCode=1;
 } else if(process.argv[2]==='codex') {
   const {runCodex}=await import('../client/codex.mjs');process.exitCode=await runCodex(process.argv.slice(3));
 } else if(process.argv[2]==='mcp') {
