@@ -20,8 +20,10 @@ test('macOS metadata boundary rejects ACLs, xattrs, flags and unavailable/malfor
 });
 test('Windows native boundary uses private Unicode-safe paths, checks custom protection, and never ignores metadata merge errors',async()=>{
   const calls=[],file='C:\\synthetic\\私人 $(`literal`)\\config.toml',temporary='C:\\synthetic\\empty.tmp';
-  const ops=codexFileOps({platform:'win32',env:{SystemRoot:'C:\\Windows'},run:async(command,args,{input})=>{
+  const ops=codexFileOps({platform:'win32',env:{SystemRoot:'C:\\Windows',PSModulePath:'C:\\pwsh7\\Modules',psmodulepath:'C:\\other'},run:async(command,args,{input,env})=>{
     const data=JSON.parse(Buffer.from(input,'base64').toString('utf8'));calls.push(data);
+    // A PowerShell 7 module path breaks Get-Acl in the Windows PowerShell 5.1 helper.
+    assert.equal(env.SystemRoot,'C:\\Windows');assert.ok(!Object.keys(env).some(key=>/^PSModulePath$/i.test(key)));
     assert.equal(data.file,file);assert.ok(!args.join(' ').includes(file));assert.match(args.at(-1),/AreAccessRulesProtected/);assert.match(args.at(-1),/IsInherited/);assert.match(args.at(-1),/Get-Acl -LiteralPath \$i\.file;/);
     // Standard users cannot read audit entries (SeSecurityPrivilege); PowerShell would pass $null as "".
     assert.doesNotMatch(args.at(-1),/-Audit/);assert.match(args.at(-1),/File\]::Replace\(\$i\.temporary,\$i\.file,\[NullString\]::Value,\$false\)/);

@@ -34,8 +34,11 @@ const WINDOWS = `$ErrorActionPreference='Stop'; try {
 } catch { exit 1 }`;
 
 export function codexFileOps({platform=process.platform,env=process.env,run=runProtectedHelper}={}) {
+  // PowerShell 7 exports its own PSModulePath; Windows PowerShell 5.1 then loads
+  // incompatible Microsoft.PowerShell.Security, so Get-Acl fails. Let 5.1 rebuild it.
+  const helperEnv=Object.fromEntries(Object.entries(env).filter(([key])=>!/^PSModulePath$/i.test(key)));
   const helper=async(file,args,input='')=>{
-    try {const result=await run(file,args,{input,env:{...env,LC_ALL:'C',CLICOLOR:'',CLICOLOR_FORCE:''},timeoutMs:10000});if(result.code!==0)throw refused();return result.stdout;}
+    try {const result=await run(file,args,{input,env:{...helperEnv,LC_ALL:'C',CLICOLOR:'',CLICOLOR_FORCE:''},timeoutMs:10000});if(result.code!==0)throw refused();return result.stdout;}
     catch {throw refused();}
   };
   const windows=async input=>helper(join(env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-NonInteractive','-Command',WINDOWS],Buffer.from(JSON.stringify(input)).toString('base64'));
