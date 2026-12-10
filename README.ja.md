@@ -105,6 +105,25 @@ nohup "$bundle/linebridge" serve --require-token \
 "$bundle/linebridge" status
 ```
 
+### Muse クラウド VM への直接インストール（Muse 用）
+
+Muse の Linux クラウド VM には、ポータブルパッケージを使わずソースから直接インストールできます。以下の手順は Muse が VM 上で実行します。LINE のスマートフォンペアリングと権限確認はユーザーが行います。
+
+```sh
+git clone https://github.com/ryantsai/LineBridge.git ~/workspace/linebridge
+cd ~/workspace/linebridge
+npm ci
+node bin/linebridge.mjs status   # stopped と表示され、データディレクトリは ~/.local/share/LineBridge
+nohup node bin/linebridge.mjs serve > linebridge.log 2>&1 &
+node bin/linebridge.mjs status   # status: running を確認
+```
+
+- Node 24+ が必要です。新しい依存パッケージはありません。データディレクトリは既定で `$XDG_DATA_HOME/LineBridge`、未設定時は `~/.local/share/LineBridge` です。
+- VM の外部接続は egress proxy 経由です。サービス起動時に `http_proxy`／`https_proxy`（および `HTTP_PROXY`／`HTTPS_PROXY`、`no_proxy`）が必要です。設定がないと LINE への TLS が失敗します。ドライバーはこれらの変数を読み取る `EnvHttpProxyAgent` を使い、HTTP/1.1 を維持します。systemd サービスでは `EnvironmentFile` で読み込んでください。認証情報を含む proxy アドレスを公開ファイルやチャットに書かないでください。
+- ウィザードのローカル AI プロファイルには Linux Secret Service が必要です。`libsecret-tools` と `gnome-keyring` をインストールし、固定の D-Bus アドレスで `gnome-keyring-daemon` を起動して login keyring を解除します。空のパスワードでは keyring を作成できません。パスワード付きの keyring を使い、パスワードは別の 0600 ファイルに保存します。Secret Service が使えない場合、ウィザードの認証は失敗します。平文にはフォールバックしません。
+- 管理画面は VM のローカル `http://127.0.0.1:3210` のみで、ユーザーのスマートフォンからは開けません。Muse が管理 API 経由で操作し、LINE ペアリングの QR コードをユーザーに渡してスキャンしてもらいます。
+- `nohup` のバックグラウンドプロセスは VM の交換後に自動再起動しません。自動起動が必要な場合は systemd サービスと定期チェックを追加してください（`/etc` は残らないため、ユニットファイルはホームディレクトリに置きます）。
+
 起動は非同期です。期限を設けて `status` を再確認し、`status: running`、バージョン、データディレクトリ、実際のポートを確認します。プロセスの作成だけでは成功としません。既定の管理画面は `http://127.0.0.1:3210`、AI ゲートウェイは `http://127.0.0.1:3211` です。`--trust-local` で認証を解除したり管理画面を公開したりしないでください。バックグラウンドプロセスはインストール済みシステムサービスではなく、自動再起動や起動時の自動実行はありません。ログアウト／再起動後の動作も保証されません。継続運用やスケジュールは別途ユーザーの指示に従って設定します。
 
 停止には同じパッケージの `linebridge.cmd stop`（Windows）または `linebridge stop`（macOS／Linux）を完全なパスで使い、`status: stopped` を確認します。既存のポータブルサービスが動作中なら、ウィザードが示す内蔵 CLI を使用し、追加インストールはしません。最新リリースの npm `.tgz` またはソース方式だけが Node.js 24+ を必要とします。[代替インストールと CLI](CLI.md)を参照してください。
