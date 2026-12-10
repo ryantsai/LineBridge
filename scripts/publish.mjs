@@ -152,9 +152,13 @@ export function findRelease(repo, tag, run = command) {
     return JSON.parse(run('gh', ['api', `repos/${repo}/releases/tags/${encodeURIComponent(tag)}`]));
   } catch (error) {
     // Authentication/network/server errors must not be mistaken for a new release.
-    if (String(error.stderr).includes('(HTTP 404)')) return null;
-    throw error;
+    if (!String(error.stderr).includes('(HTTP 404)')) throw error;
   }
+  // The tag endpoint omits drafts. Appending to a draft must not create a second release.
+  const matches = run('gh', ['api', '--paginate', `repos/${repo}/releases?per_page=100`, '--jq', `.[] | select(.tag_name == ${JSON.stringify(tag)}) | {assets: [.assets[] | {name}], html_url, draft}`])
+    .split('\n').filter(Boolean).map(line => JSON.parse(line));
+  if (matches.length > 1) throw new Error(`Several GitHub releases use ${tag}. Keep one on GitHub before publishing.`);
+  return matches[0] ?? null;
 }
 
 export function publishAssets({repo, tag, assets, existing, options}, run = command) {

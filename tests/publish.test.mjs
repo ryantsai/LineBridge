@@ -87,9 +87,20 @@ test('stage only current verified artifacts with distinct platform metadata name
   } finally { await removeClientFixture(directory); }
 });
 
-test('release lookup treats only HTTP 404 as a missing release', () => {
+test('release lookup treats only HTTP 404 as a missing release and still finds drafts', () => {
   const fail = status => () => { throw Object.assign(new Error('gh failed'), {stderr: `gh: failure (HTTP ${status})`}); };
-  assert.equal(findRelease('owner/repo', 'v0.6.0', fail(404)), null);
+  const draft = {assets: [{name: 'LineBridge-0.6.0-windows-x64.zip'}], html_url: 'https://github.com/owner/repo/releases/tag/untagged-1', draft: true};
+  const listing = (lines, listError) => (exe, args) => {
+    if (args[1].includes('/releases/tags/')) return fail(404)();
+    assert.deepEqual(args.slice(0, 3), ['api', '--paginate', 'repos/owner/repo/releases?per_page=100']);
+    assert.match(args[4], /select\(\.tag_name == "v0\.6\.0"\)/);
+    if (listError) return fail(listError)();
+    return lines.map(line => JSON.stringify(line)).join('\n');
+  };
+  assert.equal(findRelease('owner/repo', 'v0.6.0', listing([])), null);
+  assert.deepEqual(findRelease('owner/repo', 'v0.6.0', listing([draft])), draft);
+  assert.throws(() => findRelease('owner/repo', 'v0.6.0', listing([draft, draft])), /Several GitHub releases use v0\.6\.0/);
+  assert.throws(() => findRelease('owner/repo', 'v0.6.0', listing([], 403)), /gh failed/);
   for (const status of [401, 403, 500]) assert.throws(() => findRelease('owner/repo', 'v0.6.0', fail(status)), /gh failed/);
 });
 
@@ -146,7 +157,8 @@ async function publishFixture(t) {
     if (args[0] === 'api') {
       if (args[1].includes('/git/ref/tags/')) return state.remoteTag ? args[1] : notFound();
       if (args[1].includes('/commits/')) return state.remoteTag;
-      if (args[1].includes('/releases/tags/')) return state.release ? JSON.stringify(state.release) : notFound();
+      if (args[1].includes('/releases/tags/')) return state.release && !state.release.draft ? JSON.stringify(state.release) : notFound();
+      if (args[1] === '--paginate' && args[2].includes('/releases?')) return state.release?.draft ? JSON.stringify(state.release) : '';
     }
     if (args[0] === 'release') return '';
     assert.fail(`Unexpected mocked gh command: ${args.join(' ')}`);
@@ -452,6 +464,19 @@ test('a commit hook adding unrelated content prevents the tag, push and upload',
   assert.equal(git(['tag', '--list']), '');
   assert.equal(state.remoteTag, null);
   assert.ok(!state.calls.some(([exe, args]) => exe === 'gh' && args[0] === 'release'));
+});
+
+test('another host appends to a draft release instead of creating a second one', async t => {
+  const {initial, state, dependencies} = await publishFixture(t);
+  state.remoteTag = initial;
+  state.portablePlatform = 'linux';
+  state.release = {assets: [{name: 'LineBridge-0.0.0-windows-x64.zip'}], html_url: 'https://github.com/example/linebridge/releases/tag/untagged-1', draft: true};
+  await main([], {...dependencies, platform: 'linux', arch: 'x64'});
+  const releases = state.calls.filter(([exe, args]) => exe === 'gh' && args[0] === 'release');
+  assert.equal(releases.length, 1);
+  assert.equal(releases[0][1][1], 'upload');
+  assert.ok(releases[0][1].some(arg => arg.endsWith('-linux-x64.tar.gz')));
+  await assert.rejects(main(['--draft'], {...dependencies, platform: 'linux', arch: 'x64'}), /cannot change an existing release/);
 });
 
 test('publishing without bump preserves the tagged checkout and appends assets', async t => {
