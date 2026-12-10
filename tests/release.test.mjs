@@ -5,6 +5,7 @@ import {copyFile, mkdir, mkdtemp, readFile, realpath, writeFile} from 'node:fs/p
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {main, parseOptions} from '../scripts/release.mjs';
+import {main as publish} from '../scripts/publish.mjs';
 import {root} from '../scripts/packaging.mjs';
 import {nextVersion, versionPlan} from '../scripts/version.mjs';
 import {versionFixture} from './version-test-utils.mjs';
@@ -42,7 +43,7 @@ test('publish forwards options and dependency context to the existing publisher'
     assert.equal(dependencies.run, run);
   }});
   assert.equal(calls, 1);
-  await main(['publish', '--bump', 'patch', '--kind', 'npm', '--dry-run'], {directory, run, log: () => {}});
+  await main(['publish', '--bump', 'patch', '--kind', 'npm', '--dry-run'], {directory, run, log: () => {}, runPublish: (received, dependencies) => publish(received, {...dependencies, platform: 'win32', arch: 'x64'})});
 });
 
 async function gitFixture(t) {
