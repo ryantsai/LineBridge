@@ -1,5 +1,5 @@
 import { BaseClient } from '@evex/linejs/base';
-import { Agent, fetch as lineFetch } from 'undici';
+import { EnvHttpProxyAgent, fetch as lineFetch } from 'undici';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fail, SendRejectedError } from './errors.mjs';
@@ -57,7 +57,12 @@ export class LineDriver {
     // connection. LINE stalls the other calls on it while the Talk long-poll is
     // held, so OpenChat polls, account checks, reads and sends time out behind
     // it. Each concurrent RPC gets its own HTTP/1.1 socket instead.
-    this.dispatcher = new Agent({ allowH2: false });
+    // EnvHttpProxyAgent additionally honors http_proxy/https_proxy/no_proxy:
+    // on hosts whose direct egress is blocked and a proxy is required to reach
+    // LINE, a plain Agent fails TLS handshakes (wrong version number) while
+    // the proxy route works. Without proxy variables it behaves like a plain
+    // Agent, so the HTTP/1.1-only behavior is unchanged elsewhere.
+    this.dispatcher = new EnvHttpProxyAgent({ allowH2: false });
     const networkTransport=transport?'custom':'http1';
     transport ??= (url, init) => lineFetch(url, { ...init, dispatcher: this.dispatcher });
     this.client = new BaseClient({ device: account.device, storage, legy: { encrypted: 'auto' },
