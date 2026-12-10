@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {seedSyntheticMonitor} from './synthetic-monitor-fixture.mjs';
 import {execFileSync,spawn} from 'node:child_process';
-import {mkdir,mkdtemp,readFile,writeFile,readdir,copyFile,realpath} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,writeFile,readdir,copyFile,realpath,stat} from 'node:fs/promises';
 import {join,basename} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'node:net';
@@ -98,7 +98,9 @@ try{
   // This executable and all subsequent commands have an empty executable PATH.
   const actual=verifyPortableRuntime(node,plan,{cwd,env});
   assert.equal(actual.version,info.nodeVersion);
-  verifyExecutable(await readFile(join(bundle,plan.platform==='win32'?'LineBridge.exe':'LineBridge.app/Contents/MacOS/LineBridge')),plan);
+  // Linux bundles are headless: no tray executable is built or shipped.
+  if(plan.platform==='linux'){assert.equal(info.tray,null);for(const tray of ['LineBridge.exe','LineBridge.app'])await assert.rejects(stat(join(bundle,tray)),{code:'ENOENT'});}
+  else verifyExecutable(await readFile(join(bundle,plan.platform==='win32'?'LineBridge.exe':'LineBridge.app/Contents/MacOS/LineBridge')),plan);
   if(plan.platform==='darwin')execFileSync('/usr/bin/codesign',['--verify','--strict',join(bundle,'LineBridge.app')],{cwd,env,stdio:'pipe',timeout:15000});
   const version=await run(['--version']);assert.equal(version.code,0);assert.equal(version.stdout.trim(),VERSION);
   assert.ok((await json(['accounts','--help'])).commands.includes('send'));
