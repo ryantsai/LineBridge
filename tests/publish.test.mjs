@@ -20,8 +20,10 @@ test('publish options and native platform selection', () => {
   for (const args of [['--arch'], ['--arch', '--dry-run'], ['--arch=amd64'], ['--arch=x64', '--arch=arm64'], ['--kind=npm', '--arch=x64']]) assert.throws(() => parseOptions(args));
   for (const args of [['--kind'], ['--kind', '--draft'], ['--kind=invalid'], ['--repo=x'], ['--clobber'], ['--draft=false'], ['--bump'], ['--bump', '--draft'], ['--bump=invalid']]) assert.throws(() => parseOptions(args));
   assert.deepEqual(releasePlan('native', 'win32', 'x64').map(p => p.build), ['package:portable']);
-  assert.throws(() => releasePlan('native', 'linux', 'arm64'), /Unsupported/);
-  assert.throws(() => releasePlan('npm', 'linux', 'x64'), /Unsupported/);
+  assert.deepEqual(releasePlan('native', 'linux', 'arm64').map(p => [p.slug, p.directory, p.build]), [['portable-linux-arm64', 'portable/linux-arm64', 'package:portable']]);
+  assert.deepEqual(releasePlan('all', 'linux', 'x64').map(p => p.slug), ['portable-linux-x64', 'npm']);
+  assert.deepEqual(releasePlan('npm', 'linux', 'x64').map(p => p.slug), ['npm']);
+  for (const kind of ['native', 'npm']) assert.throws(() => releasePlan(kind, 'freebsd', 'x64'), /Unsupported release host/);
   assert.equal(releasePlan('portable', 'darwin', 'arm64')[0].test, 'test:portable');
   assert.throws(() => releasePlan('desktop', 'linux', 'x64'), /Unsupported/);
   assert.throws(() => releasePlan('portable', 'win32', 'arm64'), /Unsupported/);
@@ -165,8 +167,8 @@ async function publishFixture(t) {
     if (script === 'package:portable') {
       assert.deepEqual(args.slice(2, 4), ['--', '--arch']);
       const architecture = args[4], platform = state.portablePlatform ?? 'win32';
-      const slug = `${platform === 'darwin' ? 'macos' : 'windows'}-${architecture}`;
-      const filename = `LineBridge-${version}-${slug}.${platform === 'darwin' ? 'tar.gz' : 'zip'}`;
+      const slug = `${{darwin: 'macos', linux: 'linux'}[platform] ?? 'windows'}-${architecture}`;
+      const filename = `LineBridge-${version}-${slug}.${platform === 'win32' ? 'zip' : 'tar.gz'}`;
       const out = join(directory, 'release', 'portable', slug), bytes = Buffer.from('synthetic portable package'), digest = sha256(bytes);
       await mkdir(out, {recursive: true});
       await writeFile(join(out, filename), bytes);
@@ -201,7 +203,7 @@ test('macOS default dry-run includes both architectures with Rosetta, even under
   }
 });
 
-test('macOS without Rosetta uses the host CPU; explicit targets, npm and Windows skip detection', async t => {
+test('macOS without Rosetta uses the host CPU; explicit targets, npm, Windows and Linux skip detection', async t => {
   const cases = [
     {platform: 'darwin', arch: 'arm64', args: [], target: 'arm64', probes: 1},
     {platform: 'darwin', arch: 'x64', args: [], target: 'x64', probes: 1},
@@ -209,6 +211,8 @@ test('macOS without Rosetta uses the host CPU; explicit targets, npm and Windows
     {platform: 'darwin', arch: 'arm64', args: ['--arch', 'arm64'], target: 'arm64', probes: 0},
     {platform: 'darwin', arch: 'arm64', args: ['--kind', 'npm'], probes: 0},
     {platform: 'win32', arch: 'x64', args: [], target: 'x64', probes: 0},
+    {platform: 'linux', arch: 'x64', args: [], target: 'x64', probes: 0},
+    {platform: 'linux', arch: 'arm64', args: [], target: 'arm64', probes: 0},
   ];
   for (const scenario of cases) {
     const {state, dependencies} = await publishFixture(t);
@@ -278,6 +282,33 @@ test('Intel smoke failure in a default dual build prevents the release commit, t
   assert.equal(git(['tag', '--list']), '');
   assert.ok(!state.calls.some(([exe, args]) => exe === 'git' && ['commit', 'push'].includes(args[0])));
   assert.ok(!state.calls.some(([exe, args]) => exe === 'gh' && args[0] === 'release'));
+});
+
+test('Linux host builds, verifies and appends its headless tarball for the host CPU only', async t => {
+  const {directory, current, initial, git, state, dependencies} = await publishFixture(t);
+  state.remoteTag = initial;
+  state.portablePlatform = 'linux';
+  state.release = {assets: [], html_url: 'https://github.com/example/linebridge/releases'};
+  await main(['--kind', 'all'], {...dependencies, platform: 'linux', arch: 'arm64', detectRosetta: () => assert.fail('Only macOS probes Rosetta')});
+  assert.deepEqual(state.npmCalls, [
+    ['run', 'check'], ['run', 'test'], ['run', 'test:smoke'],
+    ['run', 'package:portable', '--', '--arch', 'arm64'],
+    ['run', 'test:portable', '--', '--arch', 'arm64'],
+    ['run', 'package'], ['run', 'test:package-cli'],
+  ]);
+  const uploads = state.calls.filter(([exe, args]) => exe === 'gh' && args[0] === 'release');
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0][1][1], 'upload');
+  const assets = uploads[0][1].filter(arg => arg.startsWith(join(directory, 'release', 'github', `v${current}`))).map(path => path.split(/[\\/]/).at(-1)).sort();
+  assert.deepEqual(assets, [
+    `LineBridge-${current}-linux-arm64.tar.gz`,
+    `LineBridge-${current}-npm-SHA256SUMS.txt`,
+    `LineBridge-${current}-npm-package-info.json`,
+    `LineBridge-${current}-portable-linux-arm64-SHA256SUMS.txt`,
+    `LineBridge-${current}-portable-linux-arm64-build-info.json`,
+    `line-bridge-${current}.tgz`,
+  ]);
+  assert.equal(git(['rev-parse', 'HEAD']), initial);
 });
 
 test('Intel macOS dry-run selects matching build, smoke and asset paths without side effects', async t => {

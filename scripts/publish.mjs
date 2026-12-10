@@ -11,7 +11,7 @@ const help = `Publish local builds to GitHub Releases (never to the npm registry
 
 Usage: npm run publish:github -- [options]
   --kind native|portable|npm|all
-                         Default: native (portable with tray on Windows/macOS)
+                         Default: native (portable; tray on Windows/macOS, headless on Linux)
   --arch x64|arm64       Build only the selected portable architecture
                          Default: both on macOS with Rosetta, otherwise host CPU
                          macOS only for cross-architecture builds; OS stays native
@@ -56,7 +56,7 @@ export function parseOptions(args) {
 
 export function releasePlan(kind, platform = process.platform, arch = process.arch) {
   if (!['native','portable','npm','all'].includes(kind)) throw new Error('Unsupported distribution; use portable or npm.');
-  if (!['win32','darwin'].includes(platform)) throw new Error('Unsupported release host. Use Windows or macOS.');
+  if (!['win32','darwin','linux'].includes(platform)) throw new Error('Unsupported release host. Use Windows, macOS or Linux.');
   const kinds = kind === 'native' || kind === 'all'
     ? ['portable', ...(kind === 'all' ? ['npm'] : [])]
     : [kind];

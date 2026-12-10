@@ -47,7 +47,7 @@ Windows binaries are unsigned and can trigger SmartScreen/unknown-publisher prom
 
 ## Publish local builds to GitHub Releases
 
-### Release helper scripts (Windows and macOS)
+### Release helper scripts (Windows, macOS and Linux)
 
 The helpers share `scripts/release.mjs`, so version, tag and release behavior is the same on every platform. They require Node.js 24+ on PATH; tagging also requires Git, and publishing requires authenticated GitHub CLI, installed npm dependencies and the native build prerequisites above. Each launcher resolves the repository from its own location, preserves the caller's working directory for relative paths such as `--notes-file`, forwards arguments and returns a nonzero exit code on failure.
 
@@ -55,7 +55,7 @@ The helpers share `scripts/release.mjs`, so version, tag and release behavior is
 | --- | --- |
 | Windows PowerShell | `.\scripts\release.ps1 <command> [options]` |
 | Windows Command Prompt | `scripts\release.cmd <command> [options]` |
-| macOS (POSIX shell) | `sh scripts/release.sh <command> [options]` |
+| macOS or Linux (POSIX shell) | `sh scripts/release.sh <command> [options]` |
 | Any platform with npm | `npm run release -- <command> [options]` |
 
 To bump, commit, tag, push and publish together, start from a clean branch with application changes already committed. Preview first, then run the same command without `--dry-run`:
@@ -67,7 +67,7 @@ To bump, commit, tag, push and publish together, start from a clean branch with 
 ```
 
 ```sh
-# macOS
+# macOS or Linux
 sh scripts/release.sh publish --bump patch --dry-run
 sh scripts/release.sh publish --bump patch
 ```
@@ -86,6 +86,8 @@ npm run release -- publish
 
 On an Apple Silicon Mac with working Rosetta, `publish` defaults to building, testing and uploading both `arm64` and `x64` packages. It checks the hardware and executes an Intel system command to detect Rosetta, including when Node itself runs under Rosetta. Without Rosetta, or on an Intel Mac, it defaults to the build process's architecture. Rosetta is never installed automatically. Both targets must pass verification before any upload occurs.
 
+On Linux, `publish` builds, tests and uploads the headless tarball for the build process's architecture only. It never cross-builds: the build executes the bundled Node, so publish `linux-arm64` from an arm64 Linux host and `linux-x64` from an x64 one. Use a glibc-based distribution with Node 24+, npm, tar, Git and the GitHub CLI; no compiler is needed. WSL 2 counts as an x64 Linux host when the checkout lives in the Linux filesystem rather than under `/mnt/c`, whose permission mapping would leak into the archive.
+
 After the first platform publishes a version, check out the same pushed tag on each other supported build host and run `publish` without `--bump` to append its packages. Use `--arch arm64` or `--arch x64` to publish only one architecture, including when the other architecture is already on the release. To add only Intel Mac assets from a Mac with the Intel execution prerequisites above, preview and then publish that same tag:
 
 ```sh
@@ -93,7 +95,7 @@ sh scripts/release.sh publish --arch x64 --dry-run
 sh scripts/release.sh publish --arch x64
 ```
 
-Do not bump the version when appending another architecture. Windows/macOS publish portable packages by default. `publish --kind all` adds the npm archive once alongside the default or explicitly selected portable architectures. Upload the npm archive only once per version. Use `publish --help` for repository, draft, prerelease and release-notes options. Every command accepts `--dry-run` without writes, builds, pushes or GitHub requests; macOS publish previews still run local read-only Rosetta checks, and `tag` previews run local read-only Git checks.
+Do not bump the version when appending another architecture. Windows, macOS and Linux publish portable packages by default. `publish --kind all` adds the npm archive once alongside the default or explicitly selected portable architectures. Upload the npm archive only once per version. Use `publish --help` for repository, draft, prerelease and release-notes options. Every command accepts `--dry-run` without writes, builds, pushes or GitHub requests; macOS publish previews still run local read-only Rosetta checks, and `tag` previews run local read-only Git checks.
 
 ### Publisher setup and recovery
 
@@ -122,7 +124,7 @@ npm run publish:github
 
 Use the version from `package.json` in place of `0.6.1`. If the tag already exists, check out its commit instead of recreating it. Publishing requires a clean checkout whose HEAD matches the tag on GitHub. The repository defaults to the one selected by `gh` for this checkout; use `--repo OWNER/REPO` to select it explicitly.
 
-`publish:github` builds and uploads the default portable architectures on Windows/macOS: both Mac targets when Rosetta is detected, otherwise the host process's architecture. Use `--arch x64` or `--arch arm64` to select just one target. Run it on the corresponding OS with working target execution support to add packages to the same release; Mac x64 follows the Intel/Rosetta validation requirements above. To publish only one distribution:
+`publish:github` builds and uploads the default portable architectures on Windows, macOS and Linux: both Mac targets when Rosetta is detected, otherwise the host process's architecture. Use `--arch x64` or `--arch arm64` to select just one target. Run it on the corresponding OS with working target execution support to add packages to the same release; Mac x64 follows the Intel/Rosetta validation requirements above. To publish only one distribution:
 
 ```sh
 npm run publish:portable
