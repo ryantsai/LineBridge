@@ -154,3 +154,11 @@ test('discovery and service startup share the custom, default and legacy data lo
   assert.equal(defaultDataDirectory({env,platform:'win32'}),join(dir,'LineBridge'));
   assert.equal(defaultDataDirectory({env:{...env,LINE_BRIDGE_DATA:dir},platform:'win32'}),dir);
 });
+
+test('Linux data directory honors XDG_DATA_HOME and falls back to ~/.local/share',async t=>{
+  const dir=await directory(t),env={HOME:dir};
+  assert.equal(defaultDataDirectory({env,platform:'linux'}),join(dir,'.local','share','LineBridge'));
+  assert.equal(defaultDataDirectory({env:{...env,XDG_DATA_HOME:join(dir,'xdg')},platform:'linux'}),join(dir,'xdg','LineBridge'));
+  assert.equal(defaultDataDirectory({env:{...env,LINE_BRIDGE_DATA:join(dir,'custom')},platform:'linux'}),join(dir,'custom'));
+  assert.throws(()=>defaultDataDirectory({env,platform:'freebsd'}),/Windows, macOS and Linux/);
+});

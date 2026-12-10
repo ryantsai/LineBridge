@@ -220,8 +220,8 @@ Local Codex configuration does not register a cloud Dot or ChatGPT web connector
 Terminal access to a Mac/PC and a cloud host's direct MCP connectivity are separate
 capabilities. A cloud-only client needs its own supported MCP integration,
 reachable HTTPS endpoint and separately authorized remote credentials. The local
-wizard profile cannot be used through a tunnel. Linux remains unsupported for
-the LineBridge CLI/service/adapter; separate HTTP MCP clients can run there.
+wizard profile cannot be used through a tunnel. Linux now runs the
+LineBridge CLI/service/adapter headless (no tray); separate HTTP MCP clients can run there too.
 
 ## Development checks
 

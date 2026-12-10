@@ -1,10 +1,10 @@
 # Packaging and releases
 
-LineBridge ships portable bundles with Node, the shared service, browser dashboard, and CLI. Windows/macOS include a small native tray launcher; Only Windows and macOS are supported. Tauri, Rust, webviews, NSIS installers, and DMGs are no longer used. Existing data directories and encryption keys remain compatible; exit an older Tauri app before launching its replacement.
+LineBridge ships portable bundles with Node, the shared service, browser dashboard, and CLI. Windows/macOS include a small native tray launcher; Linux is supported headless-only, without a tray. Tauri, Rust, webviews, NSIS installers, and DMGs are no longer used. Existing data directories and encryption keys remain compatible; exit an older Tauri app before launching its replacement.
 
 ## Portable CLI and service bundles
 
-Extract the whole archive. Use **linebridge.cmd** on Windows or **./linebridge** on macOS. Node/npm and compilers are not needed on the user's computer. Windows tray uses .NET Framework 4.8; macOS uses AppKit.
+Extract the whole archive. Use **linebridge.cmd** on Windows or **./linebridge** on macOS and Linux. Node/npm and compilers are not needed on the user's computer. Windows tray uses .NET Framework 4.8; macOS uses AppKit.
 
 The LINE dependency is the official JSR `@evex/linejs` 3.4.2, pinned through `npm:@jsr/evex__linejs@3.4.2` with tarball integrity in the lockfile. Portable releases bundle it and require no registry setup on the target computer. Source builds and headless npm archive installations need the project `.npmrc` setting `@jsr:registry=https://npm.jsr.io`; add this line to the consuming project's existing `.npmrc` before installing the archive, without replacing unrelated settings. This is [JSR's documented npm compatibility configuration](https://jsr.io/docs/npm-compatibility). The repository includes it for `npm ci`; package smoke uses the same documented consumer configuration. Dependency install scripts can remain disabled. LineJS/types' MIT license, omitted from their JSR npm archives, is retained in `protocol/third-party-notices.txt`; bundled notices also enumerate nested dependency versions.
 
@@ -24,10 +24,11 @@ Portable bundles include the patched Thrift from the build's lockfile. For a hea
 | --- | --- | --- |
 | Windows x64 | ZIP | Supported Windows 10/11 or Server 2016+; .NET Framework 4.8 for tray |
 | macOS arm64 / x64 | tar.gz | Supported macOS 13.5+ |
+| Linux x64 / arm64 | tar.gz | Supported glibc-based Linux; no tray, headless `serve` only |
 
 These are build targets, not a guarantee that all architectures have been published. Select a compatible archive, checksum and build metadata from the [latest release's actual assets](https://github.com/ryantsai/LineBridge/releases/latest). Report a missing architecture instead of guessing its download URL or substituting an older release.
 
-Open **LineBridge.exe** or **LineBridge.app**, or run **linebridge tray**. The tray verifies or starts the service, opens its actual admin URL in the default browser, and offers Open LineBridge, Quit tray (keep service running), and Stop service and quit. Repeated launches reuse the same service and one tray per data directory. The app must stay beside runtime and app; moving only the app breaks the bundle. A service started by the tray keeps running after the tray quits. Neither extraction nor the tray configures boot startup or automatic restart.
+Open **LineBridge.exe** or **LineBridge.app**, or run **linebridge tray** (Windows/macOS only; Linux uses headless `serve`). The tray verifies or starts the service, opens its actual admin URL in the default browser, and offers Open LineBridge, Quit tray (keep service running), and Stop service and quit. Repeated launches reuse the same service and one tray per data directory. The app must stay beside runtime and app; moving only the app breaks the bundle. A service started by the tray keeps running after the tray quits. Neither extraction nor the tray configures boot startup or automatic restart.
 
 The `serve` command alone does not create a tray icon. Use `tray` to show the icon for a new or existing service.
 
@@ -37,7 +38,7 @@ Tunnel helpers are optional and downloaded separately through the dashboard; see
 
 ## Build and verify
 
-Build locally on the target OS with Node 26.5.0, npm dependencies, and tar. Windows also uses the OS .NET Framework C# compiler; macOS needs Xcode Command Line Tools (swiftc and codesign). The default architecture is the build process's architecture; `--arch x64` selects the Intel target. No Rust or Tauri dependencies are needed. Node runtime downloads are pinned and checked using packaging/portable-node.json. Windows cannot build or validate a Mac bundle.
+Build locally on the target OS with Node 26.5.0, npm dependencies, and tar. Windows also uses the OS .NET Framework C# compiler; macOS needs Xcode Command Line Tools (swiftc and codesign). Linux needs only Node, npm and tar; no compiler is required for the Linux bundle. The default architecture is the build process's architecture; `--arch x64` selects the Intel target. No Rust or Tauri dependencies are needed. Node runtime downloads are pinned and checked using packaging/portable-node.json. Windows cannot build or validate a Mac bundle.
 
 Run **npm run check**, **npm test**, **npm run test:smoke**, **npm run package:portable**, then **npm run test:portable**. Outputs are under release/portable/<platform>-<architecture> with SHA256SUMS.txt and build-info.json. Tests extract into paths containing spaces/Unicode with Node/npm removed from PATH, verify service/CLI behavior, and on Windows/macOS exercise native tray/controller startup and shutdown without opening a browser. These are local build commands; they do not require enabling or running GitHub Actions.
 
@@ -52,7 +53,7 @@ npm run test:portable -- --arch x64
 
 A native Intel Mac provides the strongest target-hardware validation. An Apple Silicon Mac can build and run the Intel bundle only with an existing Rosetta installation and Xcode Command Line Tools; report that result as Rosetta validation, not native Intel hardware testing. Do not install Rosetta automatically. Both routes must execute the packaged Intel Node runtime and Intel tray/controller smoke tests successfully; compilation or an architecture header alone is insufficient. Keep the generated `macos-x64` archive, checksum and build metadata together. Building does not publish an Intel download.
 
-Windows binaries are unsigned and can trigger SmartScreen/unknown-publisher prompts. The macOS tray app is ad-hoc signed, not Developer ID signed or notarized, and Gatekeeper may block its first launch. Verify the release checksum and have the user handle necessary OS prompts. See [Microsoft's .NET Framework 4.8 runtime](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) and [Apple's first-launch guidance](https://support.apple.com/en-us/102445). Portable Node retains its upstream signature.
+Windows binaries are unsigned and can trigger SmartScreen/unknown-publisher prompts. The macOS tray app is ad-hoc signed, not Developer ID signed or notarized, and Gatekeeper may block its first launch. Linux tarballs are not code-signed; verify the SHA-256 checksum. Verify the release checksum and have the user handle necessary OS prompts. See [Microsoft's .NET Framework 4.8 runtime](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) and [Apple's first-launch guidance](https://support.apple.com/en-us/102445). Portable Node retains its upstream signature.
 
 ## Publish local builds to GitHub Releases
 
@@ -156,7 +157,7 @@ The tray and CLI use the same data location and schema. Set `LINE_BRIDGE_DATA` o
 
 Use these steps on the same computer and OS user. Keep the complete old bundle until the new version and its LINE receivers have been verified. Extract the checksum-verified new bundle into a separate directory; do not overwrite files used by the running service.
 
-Before stopping, run the old bundle's `status --data-dir DATA_DIR` and privately record its version, absolute `dataDir`, `adminPort`, `gatewayPort`, authentication, profile names and known launch arguments/environment. If you have never specified a data directory, run `status` first. Windows normally uses `%LOCALAPPDATA%/LineBridgeData`, macOS `~/Library/Application Support/LineBridge`, but legacy/default detection can reuse another existing path. Do not put credentials in the notes. Shutdown removes `service.json`, so record custom ports now.
+Before stopping, run the old bundle's `status --data-dir DATA_DIR` and privately record its version, absolute `dataDir`, `adminPort`, `gatewayPort`, authentication, profile names and known launch arguments/environment. If you have never specified a data directory, run `status` first. Windows normally uses `%LOCALAPPDATA%/LineBridgeData`, macOS `~/Library/Application Support/LineBridge`, Linux `$XDG_DATA_HOME/LineBridge` (`~/.local/share/LineBridge` when unset), but legacy/default detection can reuse another existing path. Do not put credentials in the notes. Shutdown removes `service.json`, so record custom ports now.
 
 ### Stop and copy
 
@@ -167,7 +168,7 @@ The full data directory includes the following:
 | Item | Backup requirement |
 | --- | --- |
 | `bridge.sqlite` | Accounts, encrypted sessions/messages, grants, settings and monitor cursors. |
-| `vault-key.dpapi` (Windows) / `vault-key.bin` (macOS) | Required matching encryption master key; retain it with the database. Windows needs the original user's DPAPI context. The Mac file is the secret key itself, protected by filesystem permissions. |
+| `vault-key.dpapi` (Windows) / `vault-key.bin` (macOS/Linux) | Required matching encryption master key; retain it with the database. Windows needs the original user's DPAPI context. The macOS/Linux file is the secret key itself, protected by filesystem permissions. |
 | `bridge.sqlite-wal`, `bridge.sqlite-shm`, if present | Copy with the database after confirmed shutdown; never mix files from different snapshots. |
 | Remaining files/subdirectories | Preserve them in the full copy, including existing migration backups and connector files. Runtime PID/lease files are not proof a service is running. |
 
@@ -210,7 +211,7 @@ shasum -a 256 "$data/bridge.sqlite" "$backup/bridge.sqlite" \
 
 `diff` checks the complete copied file contents; the corresponding database and key hashes should also match. Keep the directory private (0700) and the Mac key private (0600), including in backups.
 
-**CLI profiles are separate.** On Windows, also copy the encrypted profile directory `%LOCALAPPDATA%/LineBridgeClient`, or the existing `LINE_BRIDGE_CLIENT_CONFIG` override, into a separate new sibling backup using the same PowerShell copy/manifest procedure. Do this without running enrollment/forget commands concurrently. Restore under the same user and retain profile filenames. On macOS, CLI tokens live in the user's Keychain under service `org.linebridge.cli.v1`; copying the app data directory does not back them up. Keep the same unlocked Keychain and use the user's normal OS backup method if a separate credential backup is needed. Do not export plaintext tokens. An app upgrade normally requires no profile changes.
+**CLI profiles are separate.** On Windows, also copy the encrypted profile directory `%LOCALAPPDATA%/LineBridgeClient`, or the existing `LINE_BRIDGE_CLIENT_CONFIG` override, into a separate new sibling backup using the same PowerShell copy/manifest procedure. Do this without running enrollment/forget commands concurrently. Restore under the same user and retain profile filenames. On macOS, CLI tokens live in the user's Keychain under service `org.linebridge.cli.v1`; copying the app data directory does not back them up. On Linux, CLI tokens live in the user's Secret Service (e.g. gnome-keyring) under the same service; copying the app data directory does not back them up either, and they cannot be copied as files — use the OS backup method. Keep the same unlocked Keychain and use the user's normal OS backup method if a separate credential backup is needed. Do not export plaintext tokens. An app upgrade normally requires no profile changes.
 
 Built-in `backups/before-archive-*.sqlite` snapshots are created only when the legacy archive migration markers are absent. They are database-only, omit the vault key and CLI profiles, and are not created before every upgrade. Cross-OS vaults are rejected, and copied DPAPI/Keychain material is not a supported cross-user or cross-machine migration procedure.
 

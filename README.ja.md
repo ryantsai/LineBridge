@@ -8,7 +8,7 @@
 
 ## 既存のローカル AI アクセスを検出する
 
-**AI エージェントは、ユーザーが LINE のペアリングと権限確認を済ませたら、自分で既存の設定を検出してください。ウィザードの引き継ぎ文、プロファイル名、監視チャット一覧のコピーをユーザーに求める必要はありません。** 同じ OS ユーザーで既存のインストールを使います。以下の `CLI_COMMAND` は Windows の `.\linebridge.cmd`、macOS の `./linebridge`、またはその絶対パスです。Node 24+ と依存パッケージを準備済みのソース環境では `node bin/linebridge.mjs` を使えます。
+**AI エージェントは、ユーザーが LINE のペアリングと権限確認を済ませたら、自分で既存の設定を検出してください。ウィザードの引き継ぎ文、プロファイル名、監視チャット一覧のコピーをユーザーに求める必要はありません。** 同じ OS ユーザーで既存のインストールを使います。以下の `CLI_COMMAND` は Windows の `.\linebridge.cmd`、macOS／Linux の `./linebridge`、またはその絶対パスです。Node 24+ と依存パッケージを準備済みのソース環境では `node bin/linebridge.mjs` を使えます。
 
 ```sh
 CLI_COMMAND status
@@ -35,7 +35,7 @@ gh release view --repo ryantsai/LineBridge --json tagName,publishedAt,isPrerelea
 
 GitHub CLI がない場合は[最新リリース API](https://api.github.com/repos/ryantsai/LineBridge/releases/latest)または公開ページを使用します。**そのリリースに実在するファイル**から OS／CPU に合うものを選び、説明と対応する SHA-256 を確認します。URL の推測、プレリリースの選択、無断での旧版への切り替えはしないでください。リポジトリへの認証が必要な場合は既存の許可された GitHub ログインを使用し、認証情報をチャットに貼るよう求めません。最新版を確認できない、または対応ファイルがない場合は報告し、待つか、その最新タグからビルドするかをユーザーに選んでもらいます。
 
-インストール後はランチャーの `--version` を、今回取得した最新タグと比較します（先頭の `v` を除く）。既存の版が古い場合は、ユーザーの許可範囲で旧アプリを停止して更新してください。**同じ OS ユーザー、データディレクトリ、暗号化マスターキー**を保持します。既定の保存先は Windows の `%LOCALAPPDATA%/LineBridgeData`、macOS の `~/Library/Application Support/LineBridge` です。既存のカスタムディレクトリは変更しません。
+インストール後はランチャーの `--version` を、今回取得した最新タグと比較します（先頭の `v` を除く）。既存の版が古い場合は、ユーザーの許可範囲で旧アプリを停止して更新してください。**同じ OS ユーザー、データディレクトリ、暗号化マスターキー**を保持します。既定の保存先は Windows の `%LOCALAPPDATA%/LineBridgeData`、macOS の `~/Library/Application Support/LineBridge`、Linux の `$XDG_DATA_HOME/LineBridge`（未設定時は `~/.local/share/LineBridge`）です。既存のカスタムディレクトリは変更しません。
 
 ## プラットフォーム互換性と AI の接続
 
@@ -45,8 +45,9 @@ GitHub CLI がない場合は[最新リリース API](https://api.github.com/rep
 | --- | --- | --- |
 | Windows | x64。サポート中の Windows 10／11 または Server 2016+。トレイには **.NET Framework 4.8** が必要です。Windows ARM64 ネイティブ版はありません。 | `linebridge.cmd`。DPAPI には同じ現在のユーザーの読み込み済み Windows profile と Windows PowerShell が必要です。 |
 | macOS | Apple Silicon `arm64` と Intel `x64` がビルド対象。サポート中の macOS 13.5+。最新リリースに実際に公開された対応アーキテクチャだけを選びます。 | `linebridge`。アクセス可能でロック解除済みの Keychain と `/usr/bin/security` が必要です。必要な OS 許可画面はユーザーが操作します。 |
+| Linux | x64 と arm64 がビルド対象。glibc ベースの Linux ディストリビューション。トレイはなく、headless `serve` のみ。 | `linebridge`。ローカル CLI プロファイルには Secret Service（`/usr/bin/secret-tool`、例：gnome-keyring）が必要です。[認証要件](CLI.md#credentials)を参照してください。 |
 
-macOS は `uname -s` と `uname -m` で確認します。`x86_64` は `x64`、`arm64`／`aarch64` は `arm64` に対応します。Windows PowerShell は `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` で確認できます。これは現在のビルド要件です。最新リリースの説明、実際のファイル、`build-info.json` も確認してください。**ビルド可能な対象でも最新リリースのダウンロードがあるとは限りません。**対応ファイルがない場合は報告し、旧版に置き換えません。
+macOS は `uname -s` と `uname -m` で確認します。`x86_64` は `x64`、`arm64`／`aarch64` は `arm64` に対応します。Linux も `uname -s` と `uname -m` で確認します。`x86_64` は `x64`、`aarch64` は `arm64` に対応します。Windows PowerShell は `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` で確認できます。これは現在のビルド要件です。最新リリースの説明、実際のファイル、`build-info.json` も確認してください。**ビルド可能な対象でも最新リリースのダウンロードがあるとは限りません。**対応ファイルがない場合は報告し、旧版に置き換えません。
 
 - **Dot と Mac：**[OpenAI の Dot 文書](https://learn.chatgpt.com/docs/dots/computers-and-apps)は接続済みコンピューターでローカル Work／Codex タスクを作成する機能を説明し、[Computer Use 文書](https://learn.chatgpt.com/docs/computer-use)は macOS／Windows 対応を明記しています。これらは Mac のローカル運用を裏付けますが、アカウント／セッションの機能提供と実際のターミナル権限を確認してください。ユーザーの ChatGPT デスクトップアプリで Dot → Computers → Your computer → Allow access を開き、確認します。アプリを起動・ログイン状態に保ち、ホストをオンラインにします。Dot の許可は Codex Remote／Work Sync とは別で、提供状況はプラン、ワークスペース、段階的な展開に依存します。Mac の GUI 操作には、求められた場合に画面収録とアクセシビリティの許可も必要です。[ローカルアクセス設定](https://learn.chatgpt.com/docs/enterprise/cloud-local-access)を参照してください。
 
@@ -58,17 +59,17 @@ LINE の継続受信には、そのコンピューターの**電源が入り、�
 
 受信・保存と AI の作業は別です。Dot は**ユーザーの要求に応じて**読み取り・要約・操作を行い、定期実行はユーザーが明示的にスケジュールした場合だけ設定します。インストールやチャット監視で定期的な AI 要約・操作が自動作成されることはありません。送信には、下記の宛先と正確な内容の承認が引き続き必要です。LineBridge は非公式のブリッジであり、ChatGPT に組み込まれた公式 LINE コネクターではありません。クラウドだけの Agent には、別途到達可能な HTTPS ゲートウェイと許可された認証情報が必要です。[リモート接続](CONNECTIONS.md)を参照してください。ローカル設定だけでは、このリモートアクセスは自動作成されません。
 
-Windows は下記の非表示 `Start-Process`、macOS は `nohup` を使います。どちらもバックグラウンドプロセスで、自動再起動／起動時実行を備えるシステムサービスではありません。すべてのプラットフォームで LINE のスマートフォンペアリングと権限確認はユーザーが行います。
+Windows は下記の非表示 `Start-Process`、macOS／Linux は `nohup` を使います。どちらもバックグラウンドプロセスで、自動再起動／起動時実行を備えるシステムサービスではありません。すべてのプラットフォームで LINE のスマートフォンペアリングと権限確認はユーザーが行います。
 
 ## ローカルインストールとバックグラウンド起動
 
-**ダウンロードと初回起動：**[最新リリースの実際のファイル一覧](https://github.com/ryantsai/LineBridge/releases/latest)から Windows x64 ZIP または対応する macOS arm64／x64 tar.gz と、そのチェックサム・ビルド情報を取得します。ビルド対象でも公開済みとは限りません。対応ファイルがなければ先に報告し、ソースからビルドするかをユーザーに確認します。Windows トレイには [.NET Framework 4.8 runtime](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) が必要です。未導入ならユーザーに Microsoft 公式の前提コンポーネントを先に導入してもらいます（管理者権限や再起動が必要な場合があります）。Windows バイナリは未署名で、SmartScreen／不明な発行元の警告が出る場合があります。Mac アプリは ad-hoc 署名のみで、Developer ID 署名と Apple の公証がなく、Gatekeeper が起動を阻止する場合があります。公式配布元と SHA-256 を確認し、必要な初回起動の確認はユーザーが行います。システムの保護を無効にしたり、完全な無人インストールを約束したりしないでください。
+**ダウンロードと初回起動：**[最新リリースの実際のファイル一覧](https://github.com/ryantsai/LineBridge/releases/latest)から Windows x64 ZIP、対応する macOS arm64／x64 tar.gz、または Linux x64／arm64 tar.gz と、そのチェックサム・ビルド情報を取得します。ビルド対象でも公開済みとは限りません。対応ファイルがなければ先に報告し、ソースからビルドするかをユーザーに確認します。Windows トレイには [.NET Framework 4.8 runtime](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) が必要です。未導入ならユーザーに Microsoft 公式の前提コンポーネントを先に導入してもらいます（管理者権限や再起動が必要な場合があります）。Windows バイナリは未署名で、SmartScreen／不明な発行元の警告が出る場合があります。Mac アプリは ad-hoc 署名のみで、Developer ID 署名と Apple の公証がなく、Gatekeeper が起動を阻止する場合があります。公式配布元と SHA-256 を確認し、必要な初回起動の確認はユーザーが行います。システムの保護を無効にしたり、完全な無人インストールを約束したりしないでください。
 
-**Windows と macOS のポータブル版には軽量トレイランチャーが含まれます。**`LineBridge.exe`（Windows）、`LineBridge.app`（macOS）を開くか、`linebridge tray` を実行します。認証必須のバックグラウンドサービスを起動するか、同じデータディレクトリの検証済みサービスに接続し、実際の管理 URL を既定のブラウザーで開きます。メニューは **Open LineBridge**、**Quit tray (keep service running)**（トレイだけ終了）、**Stop service and quit**（サービスも停止）です。展開したフォルダーを一緒に保持してください。対応 OS は Windows と macOS のみで、Linux は非対応です。`serve` だけではトレイアイコンは表示されません。Tauri ウィンドウと独立したデスクトップインストーラーは廃止しました。旧 Tauri 版から移行する場合は旧アプリを終了し、データと暗号化キーを保持したまま同じデータディレクトリでポータブルサービスを起動します。
+**Windows と macOS のポータブル版には軽量トレイランチャーが含まれます。**`LineBridge.exe`（Windows）、`LineBridge.app`（macOS）を開くか、`linebridge tray` を実行します。認証必須のバックグラウンドサービスを起動するか、同じデータディレクトリの検証済みサービスに接続し、実際の管理 URL を既定のブラウザーで開きます。メニューは **Open LineBridge**、**Quit tray (keep service running)**（トレイだけ終了）、**Stop service and quit**（サービスも停止）です。展開したフォルダーを一緒に保持してください。Linux にはトレイランチャーがなく、headless `serve` で実行します。`serve` だけではトレイアイコンは表示されません。Tauri ウィンドウと独立したデスクトップインストーラーは廃止しました。旧 Tauri 版から移行する場合は旧アプリを終了し、データと暗号化キーを保持したまま同じデータディレクトリでポータブルサービスを起動します。
 
 ポート競合時は安全に起動を中止し、自動で変更しません。`serve` または `tray` に `--admin-port PORT --gateway-port PORT` を指定し、gateway + 1 もコネクターの健全性確認用に空け、`status` で実際のポートを確認します。既存サービスに接続するトレイはそのポートを使用します。ゲートウェイを変更すると、URL に紐づく CLI プロファイルの更新または再登録とトンネル設定の更新が必要です。トレイ起動時のエラーはデータディレクトリの `service.stderr.log` に記録されます。
 
-最新リリースの**ポータブル CLI パッケージ**を優先します。ダウンロードして対応する `SHA256SUMS` を検証し、ユーザーが書き込める永続ディレクトリに全ファイルを展開します。ランチャー、`runtime`、`app` を一緒に保持してください。Node／npm の追加インストールは不要で、OS の前提コンポーネントが揃っていれば展開と実行に管理者権限は不要です。Windows は `Get-FileHash PATH -Algorithm SHA256`、macOS は `shasum -a 256 PATH` で比較します。[プラットフォームと OS 要件](PACKAGING.md#portable-cli-and-service-bundles)はビルド可能な対象であり、最新リリースのファイル一覧を保証しません。
+最新リリースの**ポータブル CLI パッケージ**を優先します。ダウンロードして対応する `SHA256SUMS` を検証し、ユーザーが書き込める永続ディレクトリに全ファイルを展開します。ランチャー、`runtime`、`app` を一緒に保持してください。Node／npm の追加インストールは不要で、OS の前提コンポーネントが揃っていれば展開と実行に管理者権限は不要です。Windows は `Get-FileHash PATH -Algorithm SHA256`、macOS は `shasum -a 256 PATH`、Linux は `sha256sum PATH` で比較します。[プラットフォームと OS 要件](PACKAGING.md#portable-cli-and-service-bundles)はビルド可能な対象であり、最新リリースのファイル一覧を保証しません。
 
 `serve` 自体はフォアグラウンドで動き、バックグラウンド動作には OS のプロセス起動機能が必要です。以下の `PATH_TO_EXTRACTED_BUNDLE` を**検証済みで全ファイルを展開したディレクトリ**に置き換えます。先に既存サービスがないか確認してください。カスタムデータディレクトリやポートがある場合は、`serve`、`status`、`stop` に同じオプションを使います。
 
@@ -95,18 +96,27 @@ nohup "$bundle/linebridge" serve --require-token \
 "$bundle/linebridge" status
 ```
 
+Linux（最新リリースに対応ファイルが必要。headless `serve` のみでトレイなし）：
+
+```sh
+bundle="/ABSOLUTE/PATH_TO_EXTRACTED_BUNDLE"
+nohup "$bundle/linebridge" serve --require-token \
+  > "$bundle/service.stdout.log" 2> "$bundle/service.stderr.log" < /dev/null &
+"$bundle/linebridge" status
+```
+
 起動は非同期です。期限を設けて `status` を再確認し、`status: running`、バージョン、データディレクトリ、実際のポートを確認します。プロセスの作成だけでは成功としません。既定の管理画面は `http://127.0.0.1:3210`、AI ゲートウェイは `http://127.0.0.1:3211` です。`--trust-local` で認証を解除したり管理画面を公開したりしないでください。バックグラウンドプロセスはインストール済みシステムサービスではなく、自動再起動や起動時の自動実行はありません。ログアウト／再起動後の動作も保証されません。継続運用やスケジュールは別途ユーザーの指示に従って設定します。
 
-停止には同じパッケージの `linebridge.cmd stop`（Windows）または `linebridge stop`（macOS）を完全なパスで使い、`status: stopped` を確認します。既存のポータブルサービスが動作中なら、ウィザードが示す内蔵 CLI を使用し、追加インストールはしません。最新リリースの npm `.tgz` またはソース方式だけが Node.js 24+ を必要とします。[代替インストールと CLI](CLI.md)を参照してください。
+停止には同じパッケージの `linebridge.cmd stop`（Windows）または `linebridge stop`（macOS／Linux）を完全なパスで使い、`status: stopped` を確認します。既存のポータブルサービスが動作中なら、ウィザードが示す内蔵 CLI を使用し、追加インストールはしません。最新リリースの npm `.tgz` またはソース方式だけが Node.js 24+ を必要とします。[代替インストールと CLI](CLI.md)を参照してください。
 
 ## 更新、バックアップとロールバック
 
 1. 旧ランチャーで `status --data-dir DATA_DIR` を実行し、バージョン、**絶対データパス**、管理／ゲートウェイポート、認証方式、元の起動引数と CLI profile 名を記録します。パスを指定していなかった場合は、旧版で異なる既定パスを使っている可能性があるため `status` で確認します。旧パッケージ全体を保持し、SHA-256 を確認した新版は別ディレクトリに展開します。
 2. 旧ランチャーの `stop --data-dir DATA_DIR` を実行し、30 秒以内に `status --data-dir DATA_DIR` を再確認して `stopped` と元のサービス PID の終了を確認し、残っているトレイも終了します。**Quit tray (keep service running)** だけではサービスは止まりません。停止を確認できない場合は調査を優先し、稼働中の SQLite ファイルをコピーしません。
-3. **停止済みのデータディレクトリ全体**を、コピー元の外にある新しい保護されたバックアップ先へコピーします。少なくとも `bridge.sqlite` と対応する `vault-key.dpapi`（Windows）または `vault-key.bin`（macOS）、残存する `bridge.sqlite-wal`／`bridge.sqlite-shm` を含め、ファイル一覧、サイズ、SHA-256 を照合します。Windows の暗号化 CLI profile は `%LOCALAPPDATA%/LineBridgeClient` または `LINE_BRIDGE_CLIENT_CONFIG` から別途バックアップします。Mac の CLI profile は同じユーザーの Keychain にあり、データディレクトリのコピーには含まれません。秘密を平文で書き出さないでください。下記の詳細手順に両 OS のコピー／検証コマンドがあります。
+3. **停止済みのデータディレクトリ全体**を、コピー元の外にある新しい保護されたバックアップ先へコピーします。少なくとも `bridge.sqlite` と対応する `vault-key.dpapi`（Windows）または `vault-key.bin`（macOS／Linux）、残存する `bridge.sqlite-wal`／`bridge.sqlite-shm` を含め、ファイル一覧、サイズ、SHA-256 を照合します。Windows の暗号化 CLI profile は `%LOCALAPPDATA%/LineBridgeClient` または `LINE_BRIDGE_CLIENT_CONFIG` から別途バックアップします。Mac の CLI profile は同じユーザーの Keychain にあり、データディレクトリのコピーには含まれません。Linux の CLI profile は同じユーザーの Secret Service（例：gnome-keyring）にあり、データディレクトリのコピーには含まれません。OS のバックアップ方法を使い、ファイルとして直接コピーできません。秘密を平文で書き出さないでください。下記の詳細手順に両 OS のコピー／検証コマンドがあります。
 4. 新版の `tray --data-dir DATA_DIR --admin-port ADMIN_PORT --gateway-port GATEWAY_PORT` または従来の認証必須のバックグラウンド起動方式を使い、同じ OS ユーザー、データパス、ポートを維持します。`--version` と配布版を照合し、期限付きの `status` 確認で実際のサービスのバージョン、パス、ポート、認証を確認します。既存 profile で `accounts`／`chats` を実行し、アカウント・チャット・アーカイブと全受信ストリームの健全性を確認します。クラウドコネクターは再起動が必要な場合があり、Quick Tunnel の URL は変わり得るため、リモート接続も再確認します。
 5. 失敗した場合は新版サービスを停止し、プロセス終了を確認します。更新後のデータディレクトリを**名前変更して保持**し、検証済みの更新前バックアップ全体を元のパスへ戻して、旧パッケージ全体と元の引数で起動します。新しい WAL が残るディレクトリに旧 DB を上書きしたり、移行済み DB を旧プログラムで開いたりしません。バックアップ後のメッセージ、カーソル、設定、許可変更は失われます。許可を変更していた場合は、有効期限／失効と既存 profile を確認してから AI アクセスを復旧します。
-6. この手順は**同じコンピューターと OS ユーザー**への復元用です。Windows DPAPI と macOS Keychain は別のユーザー／コンピューターへの移行を保証せず、OS 間で vault を直接再利用できません。内蔵の `backups/before-archive-*.sqlite` は特定の旧アーカイブ移行前に作る DB のみのバックアップで、毎回の更新では作成されず、vault キーや CLI profile も含みません。完全なバックアップの代用にはなりません。
+6. この手順は**同じコンピューターと OS ユーザー**への復元用です。Windows DPAPI、macOS Keychain、Linux Secret Service の認証情報は別のユーザー／コンピューターへの移行を保証せず、OS 間で vault を直接再利用できません。内蔵の `backups/before-archive-*.sqlite` は特定の旧アーカイブ移行前に作る DB のみのバックアップで、毎回の更新では作成されず、vault キーや CLI profile も含みません。完全なバックアップの代用にはなりません。
 
 [バックアップ／復元コマンドと対象ファイル](PACKAGING.md#upgrade-backup-and-rollback)を参照してください。
 
@@ -123,7 +133,7 @@ nohup "$bundle/linebridge" serve --require-token \
 1. ローカル管理画面で初期設定する際は、まず**ユーザーのコンピューター上の Computer Use で既定のブラウザーを開き**、`http://localhost:3210/` に移動します。ポートは `status` で確認した実際の管理ポートに置き換え、AI ゲートウェイのポートと混同せず、設定画面の表示を確認します。Computer Use が利用できない、または開けない場合は、「ブラウザーを開き、`http://localhost:3210/` をアドレスバーにコピーして貼り付け、Enter を押してください」と明示します。実際のポートを含む完全な URL をインラインコードまたはコードブロックで示し、クリック可能な Markdown リンクだけに頼らないでください。ChatGPT アプリの Dot から localhost リンクを直接開けないというユーザー報告があります。`localhost` が読み込めない場合は、同じ実際の管理ポートの `http://127.0.0.1:3210/` を試すか案内します。保存済みアカウントがない場合は設定ウィザードがモーダルで開きます。アカウントがある場合は接続・AI 監視・保存量・サービス状態を示す「總覽」が開き、「設定精靈」からウィザードを再表示できます。トレイの Open LineBridge でも同じ管理画面を開けます。**ユーザーにスマートフォンで LINE のペアリングを完了してもらい**、チャットを選択してアカウントとチャット名／ID を確認します。
 2. ローカルウィザードは**読み取り + 送信**の明示的な確認後、90 日の専用 CLI プロファイルを作成し、受信と暗号化アーカイブを開始します。読み取りだけの場合は「AI 存取」（AI アクセス）ページの手動設定で狭い範囲の read grant を作成します。
 3. 上記の `discover` で既存の CLI パスとプロファイルを取得します。ウィザードの接続説明は任意の補助手段です。**完全な CLI 実行方法と指定通りの `--profile`**を使い、パス、引用符、PowerShell の `&` を保持します。名前を推測したり、API キーのラベル、`default`、他のプロファイルと混同したりしません。
-4. プロファイルは Windows DPAPI または macOS Keychain に自動保存されます。ストレージが利用不可／ロック中の場合はユーザーに対処してもらい、平文に切り替えたり秘密をチャットにコピーしたりしません。[認証要件と手動手順](CLI.md#credentials)を参照してください。
+4. プロファイルは Windows DPAPI、macOS Keychain、または Linux Secret Service（`/usr/bin/secret-tool`）に自動保存されます。ストレージが利用不可／ロック中の場合はユーザーに対処してもらい、平文に切り替えたり秘密をチャットにコピーしたりしません。[認証要件と手動手順](CLI.md#credentials)を参照してください。
 
 ウィザードのチャット一覧は名前・種類・ID で検索でき、絞り込み中も選択を保持します。「自動加入新聊天室」（新しいチャットの自動追加）を選択して確認すると、監視中は設定した更新間隔で新しい個人チャット・グループ・OpenChat を探索し、ローカルプロファイルの読み取り + 送信権限に追加して新着メッセージを保存します。既存の未選択チャットは追加しません。監視停止、切断、権限の失効／期限切れ後は自動追加を停止します。
 
@@ -150,7 +160,7 @@ CLI_COMMAND events --profile PROFILE_NAME --account ACCOUNT_ID --after 0 --limit
 - **有限の読み取り：**`read`／`refresh` は 1 ページ最大 100 件です。Talk は最近のメッセージ、OpenChat は返されたカーソルによる有限ページに対応します。`coverage`、`upstreamError`、ローカルの代替データを確認し、全履歴、全チャット、LINE 固有の「未読」を取得したと主張しません。
 - **検索／イベントのページ分割：**検索は保存済みで復号可能なテキストだけで、添付内容や未取得のメッセージは対象外です。`hasMore: true` の間は検索／フィルターを維持し、`nextBefore` を `NEXT_BEFORE` として `--before NEXT_BEFORE` で続けます。**結果が空のページでも続行します。**`events` の `cursor` を保存し、次回の `--after EVENTS_CURSOR` に使います。これらは継続ポーリングや AI のスケジュールを作成しません。[ページ分割と終了コード](CLI.md#commands-and-pagination)、[検索制限](SEARCH.md)を参照してください。
 
-データコマンドは JSON を標準出力に返し、非公開チャットが含まれる場合があります。MCP はゲートウェイ `/mcp` のステートレスな Streamable HTTP、HTTP は `/api/v1` を使用します。同じ Windows／Mac 上では `linebridge codex preview` → `install` でプロジェクト／ユーザー範囲を明示し、確認した設定を登録できます。`linebridge mcp` stdio アダプターは既存の保護されたプロファイルを使用し、トークンをコピーせず、既定では読み取りツールのみを公開します。`verify` とプレビュー確認付きの `uninstall` も利用できます。[Codex の設定・検証・削除](CODEX.md)。クラウド Dot への直接 MCP 接続を登録する機能ではありません。リモートには HTTPS、狭い範囲で有効期限付きのトークン、必要なら Cloudflare Access 認証情報を使用します。ローカルウィザードのプロファイルはトンネルでは使えません。[MCP クライアント設定とホストの制限](CONNECTIONS.md#mcp-client-setup)、[OpenAPI](openapi.json)を参照してください。
+データコマンドは JSON を標準出力に返し、非公開チャットが含まれる場合があります。MCP はゲートウェイ `/mcp` のステートレスな Streamable HTTP、HTTP は `/api/v1` を使用します。同じ Windows／Mac／Linux 上では `linebridge codex preview` → `install` でプロジェクト／ユーザー範囲を明示し、確認した設定を登録できます。`linebridge mcp` stdio アダプターは既存の保護されたプロファイルを使用し、トークンをコピーせず、既定では読み取りツールのみを公開します。`verify` とプレビュー確認付きの `uninstall` も利用できます。[Codex の設定・検証・削除](CODEX.md)。クラウド Dot への直接 MCP 接続を登録する機能ではありません。リモートには HTTPS、狭い範囲で有効期限付きのトークン、必要なら Cloudflare Access 認証情報を使用します。ローカルウィザードのプロファイルはトンネルでは使えません。[MCP クライアント設定とホストの制限](CONNECTIONS.md#mcp-client-setup)、[OpenAPI](openapi.json)を参照してください。
 
 ## 送信と障害対応
 

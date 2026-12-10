@@ -6,9 +6,7 @@ import {verifyExecutable} from '../scripts/packaging.mjs';
 test('portable builds reject unsupported hosts and pin the Node version',()=>{
   assert.throws(()=>portablePlan('win32','arm64'),/Unsupported portable host/);
   assert.throws(()=>portablePlan('freebsd','x64'),/Unsupported portable host/);
-  assert.throws(()=>portablePlan('linux','x64'),/Unsupported portable host/);
-  assert.throws(()=>portablePlan('linux','arm64'),/Unsupported portable host/);
-  assert.deepEqual(Object.keys(portableNode.platforms).sort(),['darwin-arm64','darwin-x64','win32-x64']);
+  assert.deepEqual(Object.keys(portableNode.platforms).sort(),['darwin-arm64','darwin-x64','linux-arm64','linux-x64','win32-x64']);
   assert.match(portableNode.nodeVersion,/^\d+\.\d+\.\d+$/);
 });
 test('portable architecture options select the matching runtime and artifact',()=>{
@@ -20,6 +18,11 @@ test('portable architecture options select the matching runtime and artifact',()
   assert.equal(intel.slug,'macos-x64');assert.equal(intel.asset,`node-v${portableNode.nodeVersion}-darwin-x64.tar.gz`);
   assert.equal(intel.sha256,portableNode.platforms['darwin-x64'].sha256);
   assert.notEqual(intel.sha256,portablePlan('darwin','arm64').sha256);
+  const linux=portablePlan('linux','x64');
+  assert.equal(linux.slug,'linux-x64');assert.equal(linux.asset,`node-v${portableNode.nodeVersion}-linux-x64.tar.gz`);
+  assert.equal(linux.sha256,portableNode.platforms['linux-x64'].sha256);
+  assert.notEqual(linux.sha256,portablePlan('linux','arm64').sha256);
+  assert.equal(linux.launcher,'linebridge');assert.equal(linux.extension,'tar.gz');assert.equal(linux.nodeName,'node');
   assert.equal(portablePlan().arch,process.arch);
 });
 test('bundled runtime must execute and report the selected architecture and pinned version',()=>{
@@ -29,7 +32,7 @@ test('bundled runtime must execute and report the selected architecture and pinn
     return JSON.stringify(expected);
   }});
   assert.deepEqual(actual,expected);
-  for(const native of [portablePlan('darwin','arm64'),portablePlan('win32','x64')]){
+  for(const native of [portablePlan('darwin','arm64'),portablePlan('win32','x64'),portablePlan('linux','x64')]){
     verifyPortableRuntime('/synthetic/node',native,{run:(file,args,options)=>{
       assert.equal(options.timeout,15000);
       return JSON.stringify({version:portableNode.nodeVersion,platform:native.platform,arch:native.arch});
@@ -50,5 +53,11 @@ test('native binaries reject truncated and wrong-architecture executables',()=>{
   mach.writeUInt32LE(0x01000007,4);verifyExecutable(mach,portablePlan('darwin','x64'));
   assert.throws(()=>verifyExecutable(mach,portablePlan('darwin','arm64')),/Mach-O/);
   assert.throws(()=>verifyExecutable(mach.subarray(0,7),portablePlan('darwin','arm64')),/Mach-O/);
-  assert.throws(()=>verifyExecutable(mach,{platform:'linux',arch:'x64'}),/Unsupported/);
+  const elf=Buffer.alloc(20);elf.write('\x7fELF');elf.writeUInt16LE(0x003e,18);
+  verifyExecutable(elf,portablePlan('linux','x64'));
+  assert.throws(()=>verifyExecutable(elf,portablePlan('linux','arm64')),/ELF/);
+  elf.writeUInt16LE(0x00b7,18);verifyExecutable(elf,portablePlan('linux','arm64'));
+  assert.throws(()=>verifyExecutable(elf.subarray(0,19),portablePlan('linux','arm64')),/ELF/);
+  assert.throws(()=>verifyExecutable(mach,{platform:'linux',arch:'x64'}),/ELF/);
+  assert.throws(()=>verifyExecutable(mach,{platform:'freebsd',arch:'x64'}),/Unsupported/);
 });

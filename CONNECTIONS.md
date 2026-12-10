@@ -38,7 +38,7 @@ uses the committed scope. The dashboard-only PATCH requires `confirmed: true`
 and the current snapshot from the chat's `/access` endpoint; the old bare
 `{enabled: true}` request is rejected.
 
-LineBridge runs on your computer and reaches LINE here. An AI controlling this computer's terminal can use the loopback gateway; a remote cloud AI needs a reachable gateway. The portable bundle includes Node and a Windows/macOS tray launcher. Tunnel helpers are optional separate installations available through the dashboard. Scoped, expiring Bearer tokens are required by default, including localhost. Create one under **AI 存取**; read grants include archive search, while send grants are independent.
+LineBridge runs on your computer and reaches LINE here. An AI controlling this computer's terminal can use the loopback gateway; a remote cloud AI needs a reachable gateway. The portable bundle includes Node and a tray launcher on Windows/macOS; Linux is headless-only. Tunnel helpers are optional separate installations available through the dashboard. Scoped, expiring Bearer tokens are required by default, including localhost. Create one under **AI 存取**; read grants include archive search, while send grants are independent.
 
 For portable installs, put the chosen official connector on PATH before starting LineBridge, or set its absolute path using `LINE_BRIDGE_CLOUDFLARED`, `LINE_BRIDGE_TAILSCALE` or `LINE_BRIDGE_NGROK`. The ngrok preparation button can also install its verified binary into the data directory. Account binding and local CLI use do not require a connector.
 
@@ -50,7 +50,7 @@ An unsupported provider saved by an older installation falls back to local acces
 
 LineBridge exposes stateless Streamable HTTP MCP at the gateway's `/mcp` endpoint, using JSON responses. A local Codex host on Windows/macOS can use the supported [preview/install/verify/uninstall flow](CODEX.md): its stdio adapter reuses an existing protected profile, defaults to read tools, and requires explicit consent for persistent configuration. Other compatible HTTP MCP clients can use `/mcp` with a scoped Bearer token supplied through private credential settings; include Cloudflare Access credentials when required. The adapter is a local process and does not register a cloud Dot/ChatGPT connector.
 
-An AI with terminal access on the same Windows/Mac computer can use the existing protected CLI profile without MCP registration or a tunnel. A cloud-only agent needs a reachable HTTPS gateway and separately authorized credentials; the local wizard profile cannot be used through a tunnel. Linux hosts can use HTTP/MCP clients, but the supported LineBridge CLI and service run only on Windows/macOS. Creating a tunnel or granting remote access requires the user's authorization and is not implied by local installation.
+An AI with terminal access on the same Windows/Mac computer can use the existing protected CLI profile without MCP registration or a tunnel. A cloud-only agent needs a reachable HTTPS gateway and separately authorized credentials; the local wizard profile cannot be used through a tunnel. Linux hosts can use HTTP/MCP clients, and the supported LineBridge CLI and service now run on Linux too (headless `serve`; no tray). Creating a tunnel or granting remote access requires the user's authorization and is not implied by local installation.
 
 ## Test from the cloud VM
 
@@ -60,7 +60,7 @@ The dependency-free `examples/probe-connection.mjs` runs on Node 18+ from the VM
 
 ## ngrok
 
-Choose **ngrok · HTTPS 公開網址**, click **準備 ngrok 連接器**, and enter the account's **Authtoken** locally. It is encrypted in SQLite and passed through the child process environment; it is not written into YAML, command arguments, audit logs or status responses. The local download checks the pinned archive SHA-256 and version 3.39.11 before installation. Changed downloads are refused until LineBridge's pins are updated. An already installed native ngrok can also be selected with `LINE_BRIDGE_NGROK`.
+Choose **ngrok · HTTPS 公開網址**, click **準備 ngrok 連接器**, and enter the account's **Authtoken** locally. It is encrypted in SQLite and passed through the child process environment; it is not written into YAML, command arguments, audit logs or status responses. The local download checks the pinned archive SHA-256 and version 3.39.11 before installation. Changed downloads are refused until LineBridge's pins are updated. An already installed native ngrok can also be selected with `LINE_BRIDGE_NGROK`. One-click ngrok installation is not available on Linux in this release (no verified Linux download yet); install ngrok yourself and put it on PATH or set `LINE_BRIDGE_NGROK` to its absolute path.
 
 Optionally enter an account-assigned/custom ngrok domain without a scheme; leave blank for ngrok's default. Start obtains the HTTPS URL from the owned agent. The agent forwards only the gateway; request inspection, stored inspection bodies, remote management and update checks are disabled. AI requests include `ngrok-skip-browser-warning: LineBridge` along with the LineBridge Bearer token. Stopping the connector or gracefully stopping the service stops this agent; quitting only the tray leaves it running. [ngrok agent configuration](https://ngrok.com/docs/gateway/agent/config/v3).
 

@@ -43,7 +43,7 @@ export async function discoverLocal({dataDir,env=process.env,timeoutMs=7000,fetc
     const result=await responseJson(response);
     if(result?.instance!==m.instance)throw new ClientError('discovery_instance_mismatch','The service identity differs from the existing data directory. No profile was selected.',EXIT.transport);
     const cli=result.cli,path=cli?.platform==='win32'?win32:posix;
-    if(!['win32','darwin'].includes(cli?.platform)||typeof cli.node!=='string'||!path.isAbsolute(cli.node)||typeof cli.script!=='string'||!path.isAbsolute(cli.script)||!Array.isArray(result.profiles)||typeof result.gatewayEnabled!=='boolean'||typeof result.version!=='string')throw unavailable();
+    if(!['win32','darwin','linux'].includes(cli?.platform)||typeof cli.node!=='string'||!path.isAbsolute(cli.node)||typeof cli.script!=='string'||!path.isAbsolute(cli.script)||!Array.isArray(result.profiles)||typeof result.gatewayEnabled!=='boolean'||typeof result.version!=='string')throw unavailable();
     const profiles=result.profiles.map(entry=>{
       if(!entry||profileName(entry.profile)!==entry.profile||endpoint(entry.url)!==`http://127.0.0.1:${m.gatewayPort}`||typeof entry.accountId!=='string'||!entry.accountId||typeof entry.accountLabel!=='string'||!Number.isFinite(Date.parse(entry.expiresAt)))throw unavailable();
       // Whitelist fields instead of forwarding a service response or credentials.
