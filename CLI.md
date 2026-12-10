@@ -58,6 +58,17 @@ audio-capable clients; it is not yet in the protected stdio adapter catalog, so
 Codex and other adapter users retrieve audio with `media` instead. Each tool
 rejects the other kind with `media_kind_mismatch`.
 
+Received FLEX and RICH cards, such as Official Account notices, carry no plain
+text. `read`, `refresh`, `events` and `search` put the card's alt text and display
+text (Flex text, spans and button labels, in display order) in `text`, and add
+`card` with `kind` (`flex`/`rich`), `altText` when present and `textSource`
+(`card`, `alt_text`, `message` or `none`). When LINE sent no readable text, `text`
+stays empty and `card.unavailableReason` says so: an empty card is not an empty
+message. Card images, layout, links and actions are never fetched or returned,
+and `media` answers `card_media_unsupported` (415) for a card. Text is extracted
+when a message is read or captured, so a live `read`/`refresh` covers recent
+cards, while cards archived by an earlier version keep their empty text.
+
 Limits and gaps:
 
 - PNG/JPEG only: 1 MiB downloaded bytes, 8192 pixels per dimension, 16 megapixels,
@@ -281,6 +292,27 @@ explicit `E2EE_RETRY_PLAIN` response retains the existing standard-send fallback
 
 Credentials and text cannot share stdin. For `send --stdin` or `search --query-stdin`, use a profile or transient environment credentials. Credential stdin can accompany `--text-file`/`--query-file`.
 
+### Read-only send receipts
+
+When a send response was lost, or exit 8 needs checking, look up the saved outcome without sending anything. Repeat the original key and exactly the same text (or Flex payload) and options:
+
+```sh
+linebridge receipt --profile work --account ACCOUNT_ID --chat CHAT_ID --key request-20261003-001 --text-file message.txt
+linebridge receipt --profile work --account ACCOUNT_ID --chat CHAT_ID --key flex-20261003-001 --payload-file flex.json
+```
+
+`receipt` makes no LINE request, never dispatches and never changes the send ledger. It finds only sends made with the same token, and needs a current read or send grant on the chat. Different text, chat or options under the same key fail with `idempotency_conflict` (exit 6), exactly as a resend would. A completed lookup exits 0 and reports `state`:
+
+| `state` | Meaning |
+| --- | --- |
+| `accepted` | `receipt` holds the validated `messageId`, `timestamp`, `delivery` and `protection`. Acceptance is not delivery or reading. |
+| `pending` | The send is still in progress. Look again shortly. |
+| `rejected` | `error` holds the saved code and message. Nothing was sent under this key. |
+| `unknown` | The ledger holds no evidence either way (`evidence:"unavailable"`), including unknown records saved by earlier versions. The message may or may not have been delivered: inspect the chat. It never means "not sent", and the key still refuses to re-dispatch. |
+| `not_found` | This token recorded no send under this key, so nothing was dispatched under it. |
+
+HTTP: `POST /api/v1/accounts/{id}/chats/{chatId}/messages/receipt` (Flex: `.../flex/receipt`) with the original body and `Idempotency-Key`. Gateway MCP: `line_get_send_receipt` with `accountId`, `chatId`, `idempotencyKey` and either `text` (with `acknowledgeOaTransport` when the send had it) or `payload`. Like `line_read_audio`, it is not yet in the protected stdio adapter catalog.
+
 ### Send outcome evidence and current limitation
 
 Distinguish three outcomes before deciding what to do:
@@ -291,7 +323,7 @@ Distinguish three outcomes before deciding what to do:
 | Explicit LINE refusal and durable `rejected` record | LINE refused the attempt | Preserve the rejection; a new intent requires fresh user approval after diagnosis. |
 | Timeout, missing acknowledgement, unusable response or unresolved delivery | Delivery is unknown | Preserve the key; no automatic resend or replacement key. |
 
-**Known v0.7.9 limitation:** the CLI special-cases validated preparation failures, but classifies other send HTTP 5xx responses, apart from those pre-dispatch refusals, as `delivery_unknown` (exit 8). Flex can return HTTP 502 `line_send_rejected` after an explicit LINE refusal while the server saves a terminal `rejected` record. Exit 8 alone therefore does not prove dispatch uncertainty in every case. Only an authorized, read-only check of the durable record and matching safe diagnostics can establish this narrower refusal; absent that evidence, retain unknown status. Do not edit the ledger or expose production logs/identifiers. Inspecting an empty chat alone does not prove non-delivery.
+**Known v0.7.9 limitation:** the CLI special-cases validated preparation failures, but classifies other send HTTP 5xx responses, apart from those pre-dispatch refusals, as `delivery_unknown` (exit 8). Flex can return HTTP 502 `line_send_rejected` after an explicit LINE refusal while the server saves a terminal `rejected` record. Exit 8 alone therefore does not prove dispatch uncertainty in every case. Only an authorized, read-only check of the durable record can establish this narrower refusal: `receipt` reports it as `rejected` with the saved code. Absent that evidence, retain unknown status. Do not edit the ledger or expose production logs/identifiers. Inspecting an empty chat alone does not prove non-delivery.
 
 A repeated key retains its terminal rejection; it is not a fresh attempt. A new key is appropriate only for a separately authorized new intent after established pre-dispatch failure or definitive refusal, never to bypass an unknown result. This documentation does not fix the classifier.
 
@@ -324,7 +356,7 @@ Validation uses the pinned SDK with synthetic keys and RPC responses. It covers 
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | Success, including empty results or help. |
+| 0 | Success, including empty results, help and every completed `receipt` lookup (read its `state`). |
 | 1 | Unexpected client failure; safe generic diagnostic. |
 | 2 | Invalid usage, input, UTF-8, bounds or profile/endpoint mismatch. |
 | 3 | Missing credentials or unavailable/locked protected storage. |

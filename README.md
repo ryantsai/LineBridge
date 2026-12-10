@@ -207,7 +207,7 @@ CLI_COMMAND events --profile PROFILE_NAME --account ACCOUNT_ID --after AFTER --l
 CLI_COMMAND send --profile PROFILE_NAME --account ACCOUNT_ID --chat CHAT_ID --key IDEMPOTENCY_KEY --text-file APPROVED_UTF8_FILE
 ```
 
-同一請求保留同一冪等金鑰。遇到 `delivery_unknown`（結束代碼 8），先確認聊天室是否已送出；無法確認就回報結果不明並等待使用者決定，不盲目重試或換新金鑰繞過。LINE 接受不等於對方收到或已讀。[傳送規則](CLI.md#explicit-sends)。
+同一請求保留同一冪等金鑰。遇到 `delivery_unknown`（結束代碼 8），先確認聊天室是否已送出；無法確認就回報結果不明並等待使用者決定，不盲目重試或換新金鑰繞過。LINE 接受不等於對方收到或已讀。若回應遺失或結果不明，可用相同金鑰與內容執行 `receipt` 查詢，不會送出訊息，結果為 `accepted`、`pending`、`rejected`、`unknown` 或 `not_found`。[傳送規則](CLI.md#explicit-sends)、[傳送回執](CLI.md#read-only-send-receipts)。
 
 排錯先核對執行主機、既有服務、profile、grant 到期／撤銷、聊天室指定、AI 暫停狀態與每個串流的成功時間、已去敏的 `lastFailure`。普通逾時不重設帳號、不刪封存；只有明確需要重新 QR 登入時才請使用者配對。回報錯誤代碼、狀態、時間及未就緒項目，不貼原始回應、headers、憑證或聊天內容。不要把服務可達當成 LINE 就緒。LINE 介面非官方，OpenChat 屬實驗性質，可用性受上游變更影響。
 
@@ -216,5 +216,7 @@ CLI_COMMAND send --profile PROFILE_NAME --account ACCOUNT_ID --chat CHAT_ID --ke
 ## 圖片讀取與 Flex 訊息
 
 可用 `media`／MCP `line_read_image` 按需讀取已封存的圖片及基本貼圖靜態預覽；語音訊息（M4A/3GP，不轉檔、不轉文字）可用 `media` 或閘道 MCP `line_read_audio` 取得。CLI 只建立新檔，不代表模型已看過圖片或聽過語音。個人 Talk 的 `send-flex` 必須明確確認 Flex 只有傳輸層加密、沒有 Letter Sealing，並沿用傳送權限與冪等 key。OpenChat Flex 因協定尚未驗證而阻擋，不會自動改走 LIFF 或授權。舊封存資料、素材格式與大小限制，以及待測試群組驗證項目，請見 [圖片與 Flex 操作說明](CLI.md#images-and-flex-messages)。2026-10-06 的一次已授權 OA 收件者 Flex 實測遭 LINE 明確拒絕：`INCOMPATIBLE_APP_VERSION`；尚無成功接受或顯示的證據，也不能推論所有收件者都不支援。圖片下載的真實驗證仍待完成。詳見 [實測紀錄與限制](CLI.md#evidence-and-live-test-handoff)。
+
+收到的 FLEX／RICH 卡片（例如官方帳號的銀行、刷卡通知）會把替代文字與卡片上的文字放進 `text`，並附上 `card` 物件；LINE 沒有提供可讀文字時，`card.unavailableReason` 會說明原因，不再只回傳空白。卡片圖片與連結一律不下載、不開啟。詳見 [卡片文字](CLI.md#images-and-flex-messages)。
 
 HTTP 410 除錯會區分外層 HTTP、解碼後 LEGY 回應、空 body、實際 RPC 預算與 timeout 來源，僅保留白名單欄位。約 110 秒空 410 不等於正常空 poll，閒置中止仍待實際證據；[分層診斷欄位](CLI.md#http-410-分層診斷)不會延長 freshness 或跳過 durable ACK。

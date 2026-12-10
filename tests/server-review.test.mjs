@@ -211,6 +211,42 @@ test('each gateway request is metered once, MCP batches per message, with Retry-
   await assert.rejects(f.hub.send(actor,f.account.id,'demo-group','one too many','budget-key-10'),error=>error.code==='rate_limited'&&error.retryAfter>=1);
 });
 
+// From PR #27: a lost worker or a failed restore must not erase the user's monitoring choice.
+async function reconnecting(t){
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.parse('2026-12-01T00:00:00Z')});
+  const drivers=[],store=new Store(':memory:'),hub=new Hub(store,new Vault(randomBytes(32),'synthetic'),(_account,_storage,events)=>{
+    const driver={events,ready:false,monitors:[],startMonitor:async(chats,reset)=>{driver.monitors.push({chats:chats.map(c=>c.id),reset});},
+      async login(){this.ready=true;return profile;},async check(){return profile;},stop(){this.ready=false;},async stopMonitor(){}};
+    drivers.push(driver);return driver;
+  });
+  hub.jitter=()=>1;t.after(()=>{hub.close();store.close();});
+  const a=store.addAccount('Synthetic phone','line','IOSIPAD');await hub.connect(a.id);
+  store.putChat(a.id,{id:'synthetic-room',name:'Synthetic room',kind:'group'});store.designate(a.id,'synthetic-room',true);
+  return {store,hub,drivers,id:a.id,state:()=>hub.runtime.get(a.id)};
+}
+test('a failed monitor restore during automatic reconnect keeps the saved choice and retries it',async t=>{
+  const f=await reconnecting(t);await f.hub.monitor(f.id,true);
+  const old=f.drivers.at(-1);let failNext=true;
+  f.hub.driverFactory=(factory=>(...args)=>{const driver=factory(...args);if(failNext){failNext=false;driver.startMonitor=async()=>{throw Object.assign(new Error('synthetic'),{code:'upstream_unavailable'});};}return driver;})(f.hub.driverFactory);
+  old.events.fault('protocol_error');t.mock.timers.tick(5000);await settle();
+  assert.equal(f.store.setting(`monitor:${f.id}`),true,'A failed automatic restore is not a user stop');assert.equal(f.state().status,'reconnecting');
+  t.mock.timers.tick(10000);await settle();
+  assert.equal(f.state().status,'connected');assert.deepEqual(f.drivers.at(-1).monitors,[{chats:['synthetic-room'],reset:false}]);
+});
+test('losing the worker during a pending manual monitor start keeps the saved choice',async t=>{
+  const f=await reconnecting(t),driver=f.drivers.at(-1);let reject;
+  driver.startMonitor=()=>new Promise((_resolve,no)=>{reject=no;});
+  const starting=assert.rejects(f.hub.monitor(f.id,true),{code:'upstream_unavailable'});await settle();
+  driver.events.fault('protocol_error');reject(Object.assign(new Error('synthetic'),{code:'upstream_unavailable'}));await starting;
+  assert.equal(f.store.setting(`monitor:${f.id}`),true);
+  t.mock.timers.tick(5000);await settle();
+  assert.equal(f.state().status,'connected');assert.deepEqual(f.drivers.at(-1).monitors,[{chats:['synthetic-room'],reset:false}]);
+});
+test('a manual monitor start that fails on a healthy connection still reports monitoring as off',async t=>{
+  const f=await reconnecting(t);f.drivers.at(-1).startMonitor=async()=>{throw Object.assign(new Error('synthetic'),{code:'upstream_unavailable'});};
+  await assert.rejects(f.hub.monitor(f.id,true),{code:'upstream_unavailable'});assert.equal(f.store.setting(`monitor:${f.id}`),false);
+});
+
 test('confirmed sends survive bookkeeping failures; send-only tokens see no archive statistics',async t=>{
   const f=await gateway(t),token=f.hub.createToken({name:'Sender',grants:[{accountId:f.account.id,read:true,send:true}]}),actor=f.hub.authenticate(token.token),audit=f.store.audit.bind(f.store);
   f.store.audit=(...args)=>{if(args[1]==='messages.send')throw new Error('synthetic disk failure');return audit(...args);};

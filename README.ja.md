@@ -190,7 +190,7 @@ CLI_COMMAND events --profile PROFILE_NAME --account ACCOUNT_ID --after AFTER --l
 CLI_COMMAND send --profile PROFILE_NAME --account ACCOUNT_ID --chat CHAT_ID --key IDEMPOTENCY_KEY --text-file APPROVED_UTF8_FILE
 ```
 
-同じ要求には同じ冪等キーを保持します。`delivery_unknown`（終了コード 8）の場合はチャットに送信されたか確認し、確認できなければ結果不明と報告してユーザーの判断を待ちます。無条件の再試行や新しいキーへの変更による回避はしません。LINE の受理は配信や既読を証明しません。[明示的な送信](CLI.md#explicit-sends)を参照してください。
+同じ要求には同じ冪等キーを保持します。`delivery_unknown`（終了コード 8）の場合はチャットに送信されたか確認し、確認できなければ結果不明と報告してユーザーの判断を待ちます。無条件の再試行や新しいキーへの変更による回避はしません。LINE の受理は配信や既読を証明しません。応答を失った場合や結果不明の場合は、同じキーと内容で `receipt` を実行すると、送信せずに `accepted`、`pending`、`rejected`、`unknown`、`not_found` のいずれかを確認できます。[明示的な送信](CLI.md#explicit-sends)と[送信レシート](CLI.md#read-only-send-receipts)を参照してください。
 
 問題の調査では実行ホスト、既存サービス、プロファイル、許可の期限／失効、チャット指定、AI の一時停止状態、各ストリームの成功時刻と機密情報除去済み `lastFailure` を確認します。通常のタイムアウトを理由にアカウントリセットやアーカイブ削除を行いません。新しい QR ログインが明示的に必要な場合だけペアリングを依頼します。エラーコード、状態、時刻、未準備項目を報告し、生の応答、ヘッダー、認証情報、チャット本文は貼りません。サービスへの到達だけでは LINE の準備完了とはしません。LINE インターフェイスは非公式で、OpenChat は実験的であり、利用可能性は上流の変更に影響されます。
 
@@ -199,3 +199,5 @@ CLI_COMMAND send --profile PROFILE_NAME --account ACCOUNT_ID --chat CHAT_ID --ke
 ## 画像の取得と Flex メッセージ
 
 保存済み画像と基本ステッカーは `media` / MCP `line_read_image` で、ボイスメッセージ（M4A/3GP、変換・文字起こしなし）は `media` / ゲートウェイ MCP `line_read_audio` で取得します。Talk `send-flex` は送信権限とメッセージごとの承認が必要で、Letter Sealing ではなく通信経路の暗号化を使います。OpenChat Flex は送信前に拒否されます。2026-10-06 の承認済み OA 宛 Flex テストは `INCOMPATIBLE_APP_VERSION` で拒否されました。成功・表示の証拠はなく、すべての相手で非対応とも断定できません。実画像取得の検証は未完了です。[操作と検証結果](CLI.md#images-and-flex-messages)。
+
+受信した FLEX / RICH カード（公式アカウントの銀行・決済通知など）は、代替テキストと表示テキストを `text` に、`card` オブジェクトを添えて返します。LINE が読めるテキストを含まない場合は `card.unavailableReason` で理由を示し、空のメッセージには見せません。カードの画像やリンクは取得も開封もしません。[カードのテキスト](CLI.md#images-and-flex-messages)を参照してください。

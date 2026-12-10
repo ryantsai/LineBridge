@@ -12,6 +12,7 @@ import {refreshIntervalSeconds,automaticDiscoveryDelayMs,MIN_REFRESH_INTERVAL_SE
 import {DebugLogging} from './debug-logging.mjs';
 import {validateFlex,assertFlexTransport} from './flex.mjs';
 import {imageResult,audioResult,archivedMedia} from './media.mjs';
+import {cardKind} from './cards.mjs';
 
 const accountInput=z.object({label:z.string().trim().min(1).max(80),kind:z.enum(['line','demo']).default('line'),device:z.enum(['IOSIPAD','DESKTOPWIN','ANDROIDSECONDARY']).default('IOSIPAD')}).strict();
 // The scope editors accept at most this many chats per grant.
@@ -26,6 +27,20 @@ export const adminActor={id:'local-admin',admin:true};
 export const localActor=Object.freeze({id:'local-agent',local:true});
 export const digest=value=>createHash('sha256').update(value).digest('hex');
 const quietly=job=>{try{job();}catch{/* Bookkeeping must not change a known send outcome. */}};
+const SEND_KEY=/^[A-Za-z0-9._:-]{8,128}$/,KEY_MESSAGE='Supply a unique idempotency key of 8–128 letters, digits, dots, underscores, colons or hyphens.';
+const field=(value,pattern)=>typeof value==='string'&&pattern.test(value)?value:undefined;
+// A receipt exposes only validated, bounded ledger fields. Unknown means no evidence either
+// way: it never means "not sent".
+function sendReceipt(row){
+  let result=null;try{result=row.result?JSON.parse(row.result):null;}catch{}
+  if(row.state==='sent'){
+    const receipt=Object.fromEntries(Object.entries({messageId:field(result?.messageId,/^[A-Za-z0-9_-]{1,150}$/),timestamp:field(result?.timestamp,/^\d{4}-\d{2}-\d{2}T[\d:.]{8,12}Z$/),delivery:field(result?.delivery,/^[a-z_]{1,40}$/),protection:field(result?.protection,/^[a-z0-9_]{1,40}$/)}).filter(([,v])=>v!==undefined));
+    return {state:'accepted',receipt,notice:'This send was accepted (see receipt.delivery). Acceptance is not delivery to, or reading by, the recipient. Do not send it again.'};
+  }
+  if(row.state==='rejected')return {state:'rejected',error:{code:field(result?.code,/^[a-z0-9_]{1,64}$/)??'send_rejected',message:field(result?.message,/^[^\x00-\x1f]{1,500}$/)??'The send was refused.'},notice:'This send was refused; no message was sent under this key.'};
+  if(row.state==='pending')return {state:'pending',notice:'This send is still in progress. Look it up again shortly; do not send it again.'};
+  return {state:'unknown',evidence:'unavailable',notice:'The outcome is unknown and this ledger holds no acceptance evidence. The message may or may not have been delivered: inspect the chat before any further send.'};
+}
 
 export class Hub {
   constructor(store,vault,driverFactory) {
@@ -141,7 +156,7 @@ export class Hub {
       r.status='connected';r.qr=null;r.pin=null;r.lastChecked=new Date().toISOString();
       r.accountHealth={status:'healthy',lastAttemptAt:r.lastChecked,lastSuccessAt:r.lastChecked,lastFailure:null,consecutiveFailures:0,nextRetryAt:null};
       this.store.connect(id,true);this.store.audit('local-admin','account.connect',id,null,'ok');
-      if(this.store.setting(`monitor:${id}`,false))await this.monitor(id,true);
+      if(this.store.setting(`monitor:${id}`,false))await this.monitor(id,true,{restore:true});
     } catch(error) {
       if(this.runtime.get(id)!==r || this.stopping || r.status==='reconnecting') return;
       const auth=error?.code==='login_required';driver?.stop();r.status='error';r.error=auth?'login_required':'line_login_failed';r.qr=null;r.pin=null;
@@ -173,7 +188,7 @@ export class Hub {
   }
   remove(id) {this.disconnect(id,true);this.store.removeAccount(id);this.runtime.delete(id);}
   capture(id,chat,message){return capture(this.store,this.vault,id,chat,message);}
-  async monitor(id,enabled,{expectedRevision}={}){
+  async monitor(id,enabled,{expectedRevision,restore=false}={}){
     const account=this.record(id);
     if(typeof enabled!=='boolean')fail(400,'invalid_input','enabled must be a boolean.');
     const previousRevision=this.store.setting(`monitorRevision:${id}`,0);
@@ -191,7 +206,9 @@ export class Hub {
       if(enabled)await driver.startMonitor?.(this.store.chats(id).filter(c=>c.enabled),fresh,refreshIntervalSeconds(this.store)*1000);else if(driver?.ready)await driver.stopMonitor?.();
     });this.monitorQueues.set(id,job);
     try{await job;}
-    catch(error){if(!this.stopping&&this.store.setting(`monitorRevision:${id}`,0)===revision)this.store.setSetting(`monitor:${id}`,false);throw error;}
+    // Only a start refused on a live connection turns the choice off. A failed restore or a lost
+    // worker keeps it, so the reconnect that follows restores monitoring.
+    catch(error){if(!restore&&!this.stopping&&this.runtime.get(id)===r&&r?.status==='connected'&&this.store.setting(`monitorRevision:${id}`,0)===revision)this.store.setSetting(`monitor:${id}`,false);throw error;}
     finally{if(this.monitorQueues.get(id)===job)this.monitorQueues.delete(id);}
     if(this.store.setting(`monitorRevision:${id}`,0)===revision)this.scheduleDiscovery(id,true);
     this.store.audit('local-admin','monitor.toggle',id,null,enabled?'enabled':'disabled');
@@ -362,6 +379,7 @@ export class Hub {
       const row=this.store.db.prepare('SELECT event_id,cipher FROM messages WHERE account_id=? AND chat_id=? AND message_id=?').get(id,chatId,messageId);
       if(!row)fail(404,'media_not_archived','Media retrieval requires a message captured in this designated chat archive.');
       const message=this.vault.unseal(row.cipher,`message:${row.event_id}`),media=archivedMedia(message);
+      if(!media&&cardKind(message.contentType))fail(415,'card_media_unsupported','FLEX and RICH cards have no downloadable media here. Their readable text is in the message text and card fields.');
       if(!media)fail(409,'media_metadata_missing','This archived message has no image, sticker or audio descriptor; legacy records are not silently refetched.');
       if(kinds&&!kinds.includes(media.kind))fail(415,'media_kind_mismatch',media.kind==='audio'?'This message is audio. Use line_read_audio or the media API.':'This message is not audio. Use line_read_image or the media API.');
       const driver=this.driver(id);if(!driver.media)fail(415,'media_unsupported','This account adapter does not support media.');
@@ -394,11 +412,11 @@ export class Hub {
     if(!['text','flex'].includes(kind))fail(400,'invalid_input','Unsupported message kind.');
     if(kind==='text'&&(typeof text!=='string'||!text.trim()||text.length>5000))fail(400,'invalid_text','A text message of 1–5000 characters is required.');
     if(kind==='flex'){text=validateFlex(text);assertFlexTransport(this.authorize(actor,id,'send',chatId));}
-    if(typeof key!=='string'||!/^[A-Za-z0-9._:-]{8,128}$/.test(key))fail(400,'idempotency_required','Supply a unique idempotency key of 8–128 letters, digits, dots, underscores, colons or hyphens.');
+    if(typeof key!=='string'||!SEND_KEY.test(key))fail(400,'idempotency_required',KEY_MESSAGE);
     return this.serialized(id,async()=>{
       const chat=this.authorize(actor,id,'send',chatId),driver=this.driver(id);
       if(kind==='flex')assertFlexTransport(chat);
-      const fingerprint=createHmac('sha256',this.vault.key).update(JSON.stringify(kind==='text'?(options.acknowledgeOaTransport===true?[id,chatId,text,'oa-transport-acknowledged']:[id,chatId,text]):[id,chatId,'flex',text])).digest('hex');
+      const fingerprint=this.sendFingerprint(id,chatId,text,kind,options);
       const previous=this.store.send(actor.id,key);
       if(previous) {
         if(previous.fingerprint!==fingerprint)fail(409,'idempotency_conflict','This key was already used for a different message.');
@@ -427,6 +445,25 @@ export class Hub {
       if(kind==='text'&&this.store.account(id)?.kind==='demo')quietly(()=>{try{this.capture(id,chatId,{id:result.messageId,senderId:'synthetic',senderName:'Sample account',text,timestamp:result.timestamp,contentType:'NONE'});}catch{this.store.audit(actor.id,'monitor.capture',id,chatId,'failed');}});
       this.touch(id);return result;
     });
+  }
+  sendFingerprint(id,chatId,text,kind,options={}){
+    return createHmac('sha256',this.vault.key).update(JSON.stringify(kind==='text'?(options.acknowledgeOaTransport===true?[id,chatId,text,'oa-transport-acknowledged']:[id,chatId,text]):[id,chatId,'flex',text])).digest('hex');
+  }
+  // Read-only lookup for a lost send response: no LINE request, no dispatch, no ledger change.
+  // The ledger keys a send by actor and key alone, so the caller proves it is the same request
+  // by repeating it (the fingerprint is recomputed, never returned). Any current grant on the
+  // chat may look up the caller's own sends; another client's keys are never consulted.
+  sendReceipt(actor,id,chatId,input,key,kind='text',options={}){
+    this.authorize(actor,id,null,chatId);this.limit(actor);
+    if(!['text','flex'].includes(kind))fail(400,'invalid_input','Unsupported message kind.');
+    if(options.acknowledgeOaTransport!==undefined&&typeof options.acknowledgeOaTransport!=='boolean')fail(400,'invalid_input','acknowledgeOaTransport must be a boolean.');
+    if(kind==='text'&&(typeof input!=='string'||!input.trim()||input.length>5000))fail(400,'invalid_text','A text message of 1–5000 characters is required.');
+    const text=kind==='flex'?validateFlex(input):input;
+    if(typeof key!=='string'||!SEND_KEY.test(key))fail(400,'idempotency_required',KEY_MESSAGE);
+    const row=this.store.send(actor.id,key),base={accountId:id,chatId,idempotencyKey:key};
+    if(!row)return {...base,state:'not_found',notice:'No send with this key is recorded for this client: LineBridge dispatched nothing under it.'};
+    if(row.fingerprint!==this.sendFingerprint(id,chatId,text,kind,options))fail(409,'idempotency_conflict','This key was already used for a different message.');
+    return {...base,...sendReceipt(row)};
   }
   createToken(input) {
     const data=tokenInput.parse(input);
