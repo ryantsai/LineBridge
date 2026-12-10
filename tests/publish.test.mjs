@@ -164,7 +164,7 @@ async function publishFixture(t) {
     }
     if (script === 'package:portable') {
       assert.deepEqual(args.slice(2, 4), ['--', '--arch']);
-      const architecture = args[4], platform = state.portablePlatform ?? process.platform;
+      const architecture = args[4], platform = state.portablePlatform ?? 'win32';
       const slug = `${platform === 'darwin' ? 'macos' : 'windows'}-${architecture}`;
       const filename = `LineBridge-${version}-${slug}.${platform === 'darwin' ? 'tar.gz' : 'zip'}`;
       const out = join(directory, 'release', 'portable', slug), bytes = Buffer.from('synthetic portable package'), digest = sha256(bytes);
@@ -175,7 +175,7 @@ async function publishFixture(t) {
     }
     if (script === 'test:package-cli' && state.changeDuringBuild) await writeFile(join(directory, 'unrelated.txt'), 'concurrent edit');
   };
-  return {directory, current, initial, git, state, dependencies: {directory, run, runNpm, log: message => state.output.push(message), detectRosetta: () => false}};
+  return {directory, current, initial, git, state, dependencies: {directory, run, runNpm, log: message => state.output.push(message), platform: 'win32', arch: 'x64', detectRosetta: () => false}};
 }
 
 test('macOS default dry-run includes both architectures with Rosetta, even under Intel Node', async t => {
