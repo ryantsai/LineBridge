@@ -11,7 +11,7 @@ export function credentialError() {
   return new ClientError('credential_store_unavailable', 'Protected credential storage is unavailable or locked. Windows needs current-user DPAPI; macOS needs an unlocked Keychain; Linux needs secret-tool and an unlocked Secret Service session. No plaintext fallback was used. Explicit transient credentials can be supplied through the environment or a private stdin pipe.', EXIT.credentials);
 }
 export function missingCredentials() {
-  return new ClientError('credentials_required', 'Enroll an existing scoped token with auth enroll, or supply transient credentials through the environment or a private stdin pipe.', EXIT.credentials);
+  return new ClientError('credentials_required', 'The selected protected profile does not exist. For a local setup, run discover and pass its exact --profile NAME; otherwise enroll an existing scoped token with auth enroll, or supply transient credentials through the environment or a private stdin pipe.', EXIT.credentials);
 }
 export function unknownDelivery(status) {
   return new ClientError('delivery_unknown', 'The send outcome is unknown. It was not retried. Inspect the chat before another send; do not automatically create a new idempotency key.', EXIT.unknown, status);

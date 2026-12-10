@@ -9,7 +9,7 @@ import {accountCheckError} from '../server/account-health.mjs';
 // This process owns only LINE RPCs. The parent owns policy, storage and HTTP.
 // stdout is a private JSON pipe; never attach the adapter's raw logging events.
 console.log=()=>{};console.error=()=>{};
-const drivers=new Map(),writes=new Map(),monitors=new Map(),controlJobs=new Map();
+const drivers=new Map(),writes=new Map(),monitors=new Map(),controlJobs=new Map(),sessions=new WeakMap();
 const jobs=new Set();let closing=false;
 const controlMethods=new Set(['connect','disconnect','monitor_start','monitor_stop','monitor_update','monitor_interval']);
 function control(accountId,operation){
@@ -21,7 +21,9 @@ function control(accountId,operation){
 async function stopMonitor(accountId){
   const monitor=monitors.get(accountId);monitor?.stop();await monitor?.done();monitors.delete(accountId);
 }
-const emit=value=>process.stdout.write(JSON.stringify(value,(_,v)=>typeof v==='bigint'?{$bigint:String(v)}:v)+'\n');
+// readline also ends a line at U+2028/U+2029, which JSON.stringify leaves raw.
+const separators=new RegExp(`[${String.fromCharCode(0x2028,0x2029)}]`,'g');
+const emit=value=>process.stdout.write(JSON.stringify(value,(_,v)=>typeof v==='bigint'?{$bigint:String(v)}:v).replace(separators,c=>`\\u${c.charCodeAt(0).toString(16)}`)+'\n');
 function authorizeDispatch(id){
   return new Promise((resolve,reject)=>{
     const denied=()=>reject(new SendRejectedError(403,'send_authorization_revoked','Send authorization expired or changed during preparation. No message was sent.'));
@@ -60,14 +62,15 @@ async function handle(request){
       const storage=new PipeStorage(accountId,params.storage ?? {});
       let driver;
       const event=(event,value)=>{if(drivers.get(accountId)===driver)emit({type:'event',accountId,event,value});};
-      driver=new LineDriver(params.account,storage,{qr:v=>event('qr',v),pin:v=>event('pin',v),fault:v=>event('fault',v)});
+      driver=new LineDriver(params.account,storage,{qr:v=>event('qr',v),pin:v=>event('pin',v),fault:v=>event('fault',v)});sessions.set(driver,params.session);
       // Do not hold the lifecycle queue during login: disconnect/reconnect must
       // still be able to cancel an outstanding QR or token request.
       drivers.set(accountId,driver);result=driver.login(!!params.qr);
     }else{
       const driver=drivers.get(accountId);if(!driver)throw new HubError(409,'account_disconnected','Account is not connected.');
       switch(method){
-        case 'disconnect':await stopMonitor(accountId);driver.stop();drivers.delete(accountId);result={ok:true};break;
+        // A superseded parent stub may disconnect only its own session.
+        case 'disconnect':if(params.session!==undefined&&sessions.get(driver)!==params.session){result={ok:true};break;}await stopMonitor(accountId);driver.stop();drivers.delete(accountId);result={ok:true};break;
         case 'check':result=await driver.check();break;
         case 'discover':result=await driver.discover();break;
         case 'read':result=await driver.read(params.chat,params.limit,params.cursor);break;

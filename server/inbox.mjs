@@ -43,6 +43,8 @@ export function monitorStatus(store,account,streams={},connectionStatus='connect
   const values=Object.values(streams);
   const health=!enabled?'off':connectionStatus!=='connected'?'disconnected':demo?'sandbox':!values.length?'no_chats':
     ['retrying','stale','waiting','initializing'].find(status=>values.some(s=>s.health===status))??'healthy';
-  const counts=store.db.prepare(`SELECT COUNT(*) AS storedMessages,COALESCE(MAX(seq),0) AS lastSequence,MAX(at) AS lastMessage FROM messages WHERE account_id=? ${chatIds?`AND chat_id IN (${chatIds.map(()=>'?').join(',')})`:''}`).get(account,...(chatIds??[]));
+  // Counts come from a covering index; the latest time is the capture time of the newest
+  // sequence (one row lookup), never a read of every archived row.
+  const counts=store.db.prepare(`SELECT t.n AS storedMessages,t.s AS lastSequence,(SELECT at FROM messages WHERE seq=t.s) AS lastMessage FROM (SELECT COUNT(*) AS n,COALESCE(MAX(seq),0) AS s FROM messages WHERE account_id=? ${chatIds?`AND chat_id IN (${chatIds.map(()=>'?').join(',')})`:''}) t`).get(account,...(chatIds??[]));
   return {enabled,status:!enabled?'off':connectionStatus!=='connected'?'disconnected':values.some(v=>v.health==='retrying')?'retrying':values.some(v=>['running','polling'].includes(v.status))?'running':'waiting',health,checkedAt:new Date(now).toISOString(),intervalSeconds,staleAfterMs,streams,...counts,retention:null,retentionPolicy:'until_account_removed',searchable:true};
 }

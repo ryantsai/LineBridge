@@ -6,8 +6,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
 import {spawn} from 'node:child_process';
-import {runCli, boundedText} from '../client/cli.mjs';
+import {readFile} from 'node:fs/promises';
+import {runCli, boundedText, HELP} from '../client/cli.mjs';
 import {gatewayRequest} from '../client/request.mjs';
+import {CredentialStore} from '../client/credentials.mjs';
 import {removeClientFixture} from './client-test-utils.mjs';
 
 const token='synthetic-token-only';
@@ -148,10 +150,67 @@ test('real HTTP redirects and deadlines are bounded with no second send',async t
   // the request. Both pre-dispatch and post-dispatch timeouts remain unknown.
   assert.equal(attempts,1);assert.ok(sends<=1);
 });
+test('values starting with "-" name the option and the file flags, never the value',async()=>{
+  const offline={fetchImpl:()=>assert.fail('Invalid input must not make a request'),store:{get:()=>assert.fail('Invalid input must not access the keystore')}};
+  for(const [args,name] of [[['send','--account','a','--chat','c','--key','synthetic-key','--text','- never-echo bullet'],'text'],[['search','--query','-never-echo'],'query'],[['read','--account','a','--chat','c','--limit','-1'],'limit']]){
+    const result=await cli(args,offline);
+    assert.equal(result.code,2);assert.equal(result.json.error,'invalid_input');assert.ok(result.json.message.includes(`--${name}=VALUE`),result.json.message);
+    assert.ok(result.json.message.includes('--text-file, --query-file, --payload-file or --stdin'));assert.ok(!result.stdout.includes('never-echo'));assert.ok(!result.stderr.includes('never-echo'));
+  }
+  assert.equal((await cli(['search','--query=-dash'],{fetchImpl:async(url,options)=>{assert.equal(JSON.parse(options.body).query,'-dash');return new Response('{}');}})).code,0);
+});
+test('provably pre-dispatch send refusals exit 7; other send 5xx stay unknown',async()=>{
+  const send=['send','--account','a','--chat','c','--key','pre-dispatch-key','--text','synthetic'];
+  for(const error of ['gateway_paused','service_stopping','access_not_configured']){
+    let calls=0;const result=await cli(send,{fetchImpl:async()=>{calls++;return new Response(JSON.stringify({error,message:'private-message'}),{status:503});}});
+    assert.equal(result.code,7,error);assert.equal(result.json.error,error);assert.equal(calls,1);assert.ok(!result.stdout.includes('private-message'));
+  }
+  for(const error of ['upstream_unavailable','line_send_rejected','send_unconfirmed'])assert.equal((await cli(send,{fetchImpl:async()=>new Response(JSON.stringify({error}),{status:502})})).code,8,error);
+});
+test('unrecognized gateway codes pass through only as plain snake_case words',async()=>{
+  for(const [status,error,expected,code] of [[403,'local_profile_only',4,'local_profile_only'],[400,'cursor_unsupported',6,'cursor_unsupported'],[404,'chat_not_found',6,'chat_not_found'],[400,'Never Echo',6,'gateway_error'],[400,'never-echo_code',6,'gateway_error'],[400,`never_${'x'.repeat(64)}`,6,'gateway_error'],[400,'nounderscore',6,'gateway_error']]){
+    const result=await cli(['read','--account','a','--chat','c'],{fetchImpl:async()=>new Response(JSON.stringify({error,message:'private-message'}),{status})});
+    assert.equal(result.code,expected,error);assert.equal(result.json.error,code,error);assert.ok(!result.stdout.includes('private-message'));assert.ok(!result.stdout.includes('never'));
+  }
+});
+test('a missing protected profile points to discover and --profile without running a helper',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'linebridge-cli-profiles-'));t.after(()=>removeClientFixture(dir));
+  const store=new CredentialStore({platform:'win32',directory:dir,run:()=>assert.fail('A missing profile must not start a helper')});
+  const result=await cli(['accounts','--profile','work'],{store,fetchImpl:()=>assert.fail('No request without credentials')});
+  assert.equal(result.code,3);assert.equal(result.json.error,'credentials_required');assert.match(result.json.message,/run discover and pass its exact --profile NAME/);
+});
+test('send-flex names the first failing payload path, never its values, before any request',async()=>{
+  const bubble=uri=>({altText:'synthetic',acknowledgeTransportSecurity:true,contents:{type:'bubble',body:{type:'box',layout:'vertical',contents:[{type:'button',action:{type:'uri',label:'Open',uri}}]}}});
+  for(const [payload,expected] of [[bubble('http://never-echo.example'),'contents.body.contents[0].action.uri: must be an https URL'],[{...bubble('https://ok.example'),acknowledgeTransportSecurity:false},'acknowledgeTransportSecurity: unsupported value'],[{...bubble('https://ok.example'),never_echo_key:1},'at the top level: unsupported field'],[[],'at the top level: missing or wrong type']]){
+    const result=await cli(['send-flex','--account','a','--chat','c','--key','flex-key-001','--stdin'],{input:JSON.stringify(payload),fetchImpl:()=>assert.fail('Invalid Flex must not reach the network')});
+    assert.equal(result.code,2);assert.ok(result.json.message.includes(expected),result.json.message);assert.ok(!result.stdout.includes('never'));
+  }
+  assert.match((await cli(['send-flex','--account','a','--chat','c','--key','flex-key-001','--stdin'],{input:'{',fetchImpl:()=>assert.fail()})).json.message,/does not parse/);
+});
+test('the data client loads the Flex schema (zod) only for send-flex and names Linux support',async()=>{
+  assert.doesNotMatch(await readFile(new URL('../client/cli.mjs',import.meta.url),'utf8'),/^import[^\n]*server\/flex\.mjs/m);
+  assert.match(HELP,/Windows\/macOS\/Linux/);
+});
 test('executable usage failures return JSON and stderr without a stack trace',async()=>{
   const result=await new Promise((resolve,reject)=>{
     const child=spawn(process.execPath,['bin/linebridge.mjs','send','--text','synthetic'],{windowsHide:true,env:{...process.env,LINE_BRIDGE_TOKEN:token},stdio:['pipe','pipe','pipe']});
     let stdout='',stderr='';child.stdout.on('data',b=>{stdout+=b;});child.stderr.on('data',b=>{stderr+=b;});child.on('error',reject);child.on('close',code=>resolve({code,stdout,stderr}));child.stdin.end();
   });
   assert.equal(result.code,2);assert.equal(JSON.parse(result.stdout).error,'invalid_input');assert.match(result.stderr,/--account/);assert.ok(!result.stderr.includes(' at '));
+});
+test('chats --name/--kind filter at the gateway and again locally, so an older gateway cannot mislead',async()=>{
+  const env={LINE_BRIDGE_URL:'https://gateway.example/'},urls=[];
+  const all=[{id:'c1',name:'Ｆａｍｉｌｙ  Group',kind:'group'},{id:'c2',name:'Work',kind:'group'},{id:'c3',name:'family friend',kind:'direct'},{id:'c4',name:'家族 OpenChat',kind:'openchat'}];
+  // An older gateway ignores unknown query parameters and returns every chat.
+  const fetchImpl=async url=>{urls.push(new URL(url));return new Response(JSON.stringify(all));};
+  const named=await cli(['chats','--account','a','--name','family group'],{env,fetchImpl});
+  assert.equal(named.code,0);assert.deepEqual(named.json.map(c=>c.id),['c1']);
+  assert.equal(urls[0].searchParams.get('query'),'family group');assert.equal(urls[0].searchParams.has('kind'),false);
+  const kind=await cli(['chats','--account','a','--kind','direct'],{env,fetchImpl});assert.deepEqual(kind.json.map(c=>c.id),['c3']);
+  const both=await cli(['chats','--account','a','--name','家族','--kind','openchat'],{env,fetchImpl});assert.deepEqual(both.json.map(c=>c.id),['c4']);
+  const plain=await cli(['chats','--account','a'],{env,fetchImpl});assert.equal(plain.json.length,4);assert.equal(urls.at(-1).search,'');
+  for(const args of [['--kind','room'],['--name','   '],['--name','x'.repeat(151)]]){
+    const bad=await cli(['chats','--account','a',...args],{env,fetchImpl});assert.equal(bad.code,2);assert.equal(bad.json.error,'invalid_input');
+  }
+  assert.equal(urls.length,4,'invalid filters fail before any request');
 });

@@ -7,6 +7,9 @@ function assertPolicies(text){
   for(const unhealthy of ['sandbox','waiting','stale','retrying','initializing','disconnected','off','no_chats'])assert.ok(text.includes(unhealthy),unhealthy);
   for(const untranslated of ['Help me use','Use the existing','Gateway URL:','Credentials are already','No AI monitoring schedule'])assert.ok(!text.includes(untranslated),untranslated);
   assert.ok(!text.includes('auth enroll'));
+  // Free text never travels as argv (cmd.exe rewrites it on Windows); recent events start from lastSequence.
+  for(const required of ['--text-file','--query-file','--payload-file','不要放在命令列參數','monitor.lastSequence 減 100','不要從 0 開始翻頁','linebridge.cmd','%變數%'])assert.ok(text.includes(required),required);
+  assert.ok(!/--query "|--text "|--after 0 /.test(text),'No free-text argv or paging from 0 in examples');
 }
 test('zh-TW local instructions preserve platform quoting, scope, protected credentials and consent rules',()=>{
   const posix=localCliInstructions(account,{node:"/tmp/app's folder/node",script:'/tmp/app with spaces/bin/linebridge.mjs',platform:'darwin'});
@@ -19,7 +22,7 @@ test('zh-TW local instructions preserve platform quoting, scope, protected crede
   assert.ok(fallback.includes('linebridge chats --profile linebridge-synthetic --account synthetic-account'));
   for(const text of [posix,windows,fallback]){
     assertPolicies(text);
-    for(const required of ['請在這台電腦上','受保護設定檔 linebridge-synthetic','閘道：http://127.0.0.1:54321','帳號：synthetic-account','請使用 chats 查詢最新授權範圍','這份連線說明是選用的','執行 discover','--data-dir','不要輸出、複製、覆寫或重新登錄這些憑證','每個資料指令都必須帶上 --profile linebridge-synthetic','不要另行安裝或啟動其他服務','不要自行設定通道或重新登入 LINE','權限只適用於已確認的聊天室'])assert.ok(text.includes(required),required);
+    for(const required of ['請在這台電腦上','受保護設定檔 linebridge-synthetic','閘道：http://127.0.0.1:54321','帳號：synthetic-account','請使用 chats 查詢最新授權範圍','這份連線說明是選用的','執行 discover','--data-dir','不要輸出、複製、覆寫或重新登錄這些憑證','每個資料指令都必須帶上 --profile linebridge-synthetic','不要另行安裝或啟動其他服務','不要自行設定通道或重新登入 LINE','權限只適用於已確認的聊天室','Windows 一律直接執行 discover 回傳的 cli.node 與 cli.script'])assert.ok(text.includes(required),required);
     for(const id of account.localSetup.chatIds)assert.ok(!text.includes(id),'Chat IDs must be queried when needed, not copied into the handoff');
   }
 });
@@ -49,9 +52,9 @@ test('zh-TW cloud instructions preserve executable commands, pagination, install
   const quoted="'account'\\''s id'";
   assert.deepEqual(text.split('\n').map(line=>line.trim()).filter(line=>line.startsWith('linebridge ')),[
     'linebridge accounts',`linebridge chats --account ${quoted}`,`linebridge read --account ${quoted} --chat CHAT_ID --limit 30`,
-    `linebridge search --account ${quoted} --query "SEARCH_TEXT" --mode all --limit 30`,`linebridge events --account ${quoted} --after 0 --limit 100`
+    `linebridge search --account ${quoted} --query-file QUERY_FILE --mode all --limit 30`,`linebridge events --account ${quoted} --after AFTER --limit 100`
   ]);
-  for(const required of ['請在這台雲端 AI 主機上','閘道網址：https://synthetic.example','LineBridge 0.6.3 可攜式壓縮檔','Windows x64','Apple Silicon macOS arm64','Intel macOS x64','Linux x64','headless serve','實際發布檔案','沒有相容套件時先回報','.NET Framework 4.8','Windows 程式未簽章','未經 Apple 公證','runtime 與 app','--version 與 accounts --help','./linebridge','.\\linebridge.cmd','npm install -g ./line-bridge-0.6.3.tgz','node bin/linebridge.mjs COMMAND','不要猜測發行檔網址','LINE_BRIDGE_TOKEN','LINE_BRIDGE_URL','不要輸出秘密','指令參數','明文檔案','--credential-stdin','不要在這裡執行 serve、設定通道或嘗試登入 LINE','hasMore 為 true','nextBefore 作為 --before','即使上一頁是空的','cursor','--after','CLI 不會因此啟動背景監看','結束代碼 8'])assert.ok(text.includes(required),required);
+  for(const required of ['請在這台雲端 AI 主機上','閘道網址：https://synthetic.example','LineBridge 0.6.3 可攜式壓縮檔','Windows x64','Apple Silicon macOS arm64','Intel macOS x64','Linux x64','headless serve','實際發布檔案','沒有相容套件時先回報','.NET Framework 4.8','Windows 程式未簽章','未經 Apple 公證','runtime 與 app','--version 與 accounts --help','./linebridge',"& '.\\runtime\\node.exe' '.\\app\\bin\\linebridge.mjs' COMMAND",'不要使用 .\\linebridge.cmd','npm install -g ./line-bridge-0.6.3.tgz','node bin/linebridge.mjs COMMAND','不要猜測發行檔網址','LINE_BRIDGE_TOKEN','LINE_BRIDGE_URL','不要輸出秘密','指令參數','明文檔案','--credential-stdin','不要在這裡執行 serve、設定通道或嘗試登入 LINE','hasMore 為 true','nextBefore 作為 --before','即使上一頁是空的','cursor','--after','CLI 不會因此啟動背景監看','結束代碼 8'])assert.ok(text.includes(required),required);
   assert.ok(!text.includes('SYNTHETIC_PRIVATE_TOKEN'));
 });
 test('every cloud provider/readiness branch is zh-TW with unchanged public URLs, IDs and placeholders',()=>{

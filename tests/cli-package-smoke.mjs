@@ -3,19 +3,17 @@ import {mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {createRequire} from 'node:module';
+import {createRequire,findPackageJSON} from 'node:module';
+import {pathToFileURL} from 'node:url';
 import {npm} from '../scripts/npm.mjs';
 import {removeClientFixture} from './client-test-utils.mjs';
 
 const root=process.cwd(),directory=await mkdtemp(join(tmpdir(),'linebridge-package-cli-'));
 try {
   const info=JSON.parse(await readFile(join(root,'release/npm/package-info.json'),'utf8'));
-  // npm honors overrides only in the consumer's root manifest. Exercise the
-  // same explicit security override documented for headless archive installs.
-  const {overrides}=JSON.parse(await readFile(join(root,'package.json'),'utf8'));
-  await writeFile(join(directory,'package.json'),JSON.stringify({name:'synthetic-cli-install',private:true,overrides}));
-  // Official LineJS is on JSR; npm consumers need this documented scoped registry.
-  await writeFile(join(directory,'.npmrc'),'@jsr:registry=https://npm.jsr.io\n');
+  // Every dependency, LineJS included, resolves from the public npm registry:
+  // a consumer needs no scoped registry and no override.
+  await writeFile(join(directory,'package.json'),JSON.stringify({name:'synthetic-cli-install',private:true}));
   // Installing into an empty directory verifies all client files/imports were
   // shipped, independently of source-tree resolution. No lifecycle scripts.
   const installEnv={...process.env};
@@ -24,8 +22,10 @@ try {
   for(const key of Object.keys(installEnv))if(/^npm_config_allow_scripts$/i.test(key))delete installEnv[key];
   npm(['install','--ignore-scripts','--no-audit','--no-fund',join(root,'release/npm',info.filename)],{cwd:directory,env:installEnv,stdio:'pipe'});
   const bin=join(directory,'node_modules/line-bridge/bin/linebridge.mjs');
-  const installedRequire=createRequire(bin),sdkRequire=createRequire(installedRequire.resolve('@evex/linejs/thrift'));
-  assert.equal(sdkRequire('thrift/package.json').version,'0.23.0','Archive installation must honor the documented consumer override');
+  // LineJS is ESM-only (no require condition): locate its package root instead of require.resolve on a subpath.
+  const sdkRequire=createRequire(findPackageJSON('@evex/linejs',pathToFileURL(bin)));
+  const [thriftMajor,thriftMinor]=sdkRequire('thrift/package.json').version.split('.').map(Number);
+  assert.ok(thriftMajor>0||thriftMinor>=23,'Archive installation must resolve a patched Thrift runtime (0.23.0 or later)');
   // Exercise server imports as well as lazy CLI help, which does not load LineJS.
   execFileSync(process.execPath,['--input-type=module','-e','await import("./node_modules/line-bridge/server/drivers.mjs"); await import("./node_modules/line-bridge/server/vault.mjs");'],{cwd:directory,env:installEnv,encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']});
   const env={...process.env,LINE_BRIDGE_CLIENT_CONFIG:join(directory,'synthetic-config')};

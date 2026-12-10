@@ -19,7 +19,7 @@
 
 ## 探索既有的本機 AI 存取
 
-**AI Agent：使用者完成 LINE 配對與授權後，請自行探索現有設定，不要要求使用者複製精靈指令、profile 名稱或監控聊天室清單。** 以同一個 OS 使用者執行現有安裝。下方 `CLI_COMMAND` 代表其啟動程式：Windows 的 `.\linebridge.cmd`、macOS 與 Linux 的 `./linebridge`，或該啟動程式的絕對路徑。已備妥 Node 24+ 與相依套件的原始碼目錄可用 `node bin/linebridge.mjs`。
+**AI Agent：使用者完成 LINE 配對與授權後，請自行探索現有設定，不要要求使用者複製精靈指令、profile 名稱或監控聊天室清單。** 以同一個 OS 使用者執行現有安裝。下方 `CLI_COMMAND` 代表其啟動程式：Windows 的 `.\linebridge.cmd`、macOS 與 Linux 的 `./linebridge`，或該啟動程式的絕對路徑。在 Windows 上，AI Agent 應改用 `discover` 回傳的 `cli.node` 與 `cli.script`（PowerShell：`& 'NODE' 'SCRIPT'`），不要經由 `linebridge.cmd`，以免 cmd.exe 改寫參數。已備妥 Node 24+ 與相依套件的原始碼目錄可用 `node bin/linebridge.mjs`。
 
 ```sh
 CLI_COMMAND status
@@ -169,7 +169,7 @@ node bin/linebridge.mjs status   # 確認 status: running
 3. 依上方步驟執行 `discover` 取得既有 CLI 路徑與 profile；精靈的連線說明是選用備援。使用**完整 CLI 執行方式與原樣 `--profile`**，保留路徑、引號及 PowerShell 的 `&`。不要猜 profile 名稱，或混用 API 金鑰標籤、`default` 與其他 profile。
 4. profile 自動存於 Windows DPAPI、macOS Keychain 或 Linux Secret Service（`/usr/bin/secret-tool`）。儲存區鎖定／不可用時交由使用者處理，不改用明文、不複製秘密到聊天。[憑證需求與手動流程](CLI.md#credentials)。
 
-精靈的聊天室清單可依名稱、類型或 ID 搜尋，篩選不會取消已勾選的聊天室。選用「自動加入新聊天室」並確認後，監聽期間會依自動更新間隔探索新的一對一、群組與 OpenChat，加入本機 profile 的讀取 + 傳送授權並封存新訊息。目前未勾選的聊天室仍排除在外；停止監聽、帳號離線或授權撤銷／到期時不會自動加入新聊天室。
+精靈的聊天室清單可依名稱、類型或 ID 搜尋，篩選不會取消已勾選的聊天室。選用「自動加入新聊天室」並確認後，監聽期間每 5 分鐘探索新的一對一、群組與 OpenChat（失敗時逐步延長，最長 60 分鐘），加入本機 profile 的讀取 + 傳送授權並封存新訊息。目前未勾選的聊天室仍排除在外；其他 AI 用戶端或免權杖本機存取也會取得的新聊天室會略過並顯示警告，自動加入上限為 1,000 個；停止監聽、帳號離線或授權撤銷／到期時不會自動加入新聊天室。
 
 專用 profile 限同一個本機閘道及確認過的聊天室。監控指定、read/send grant 與本機受保護的 profile 是不同層次；只有監控指定不代表既有 token 已有權限。有效的本機 AI 設定可用聊天室 AI 開關同步監控與 managed grant，或重新開啟設定精靈，在 v0.7.7 起的「更新範圍」確認新增／移除項目；保留原 profile、token 與到期日，不必停用或重新登錄。此操作不會續期。缺少、鎖定、撤銷或過期的 profile 應依介面提示處理，不可自動建立新授權。手動／遠端 client 的 grant 須另行審查，詳見 [範圍更新](CONNECTIONS.md#chat-toggles-and-managed-local-ai-access)。關閉「自動加入新聊天室」會保留已加入的聊天室；停用本機 AI 設定則立即撤銷授權。`auth forget` 只移除本機 profile，不撤銷伺服器 token。LINE 配對、權限確認及必要的 OS 授權提示需要使用者操作。
 
@@ -184,15 +184,16 @@ CLI_COMMAND accounts --profile PROFILE_NAME
 CLI_COMMAND chats --profile PROFILE_NAME --account ACCOUNT_ID
 CLI_COMMAND read --profile PROFILE_NAME --account ACCOUNT_ID --chat CHAT_ID --limit 30
 CLI_COMMAND refresh --profile PROFILE_NAME --account ACCOUNT_ID --chat CHAT_ID --limit 30
-CLI_COMMAND search --profile PROFILE_NAME --account ACCOUNT_ID --chat CHAT_ID --query "SEARCH_TEXT" --mode all --limit 30
-CLI_COMMAND events --profile PROFILE_NAME --account ACCOUNT_ID --after 0 --limit 100
+CLI_COMMAND search --profile PROFILE_NAME --account ACCOUNT_ID --chat CHAT_ID --query-file QUERY_UTF8_FILE --mode all --limit 30
+CLI_COMMAND events --profile PROFILE_NAME --account ACCOUNT_ID --after AFTER --limit 100
 ```
 
+- **自由文字：**搜尋字詞、訊息內容與 Flex 內容一律經 `--query-file`、`--text-file`、`--payload-file` 或標準輸入傳入，不要放在命令列參數。經 Windows `linebridge.cmd` 啟動時，cmd.exe 會展開參數中的 `%VAR%`、移除引號，甚至執行以 `&` 串接的指令；直接呼叫 discovery 回傳的 `cli.node` 與 `cli.script` 可避開這一層。
 - **確認真正收訊：**`accounts` 的 `connected`／`accountHealth` 只證明帳號驗證。另檢查 `monitor.enabled`、`monitor.health` 與**每個** `monitor.streams` 的 `health`、`lastAttemptAt`、`lastSuccessAt`。以伺服器 `monitor.checkedAt` 與 `staleAfterMs` 判斷新鮮度；目前門檻為更新間隔 + 60,000 ms，新預設 75,000 ms，既存設定可能不同。只有訊息／游標持久保存並確認後才更新成功時間，空輪詢也可成功。HTTP 200、結束代碼 0、單一健康串流或 sandbox 都不足以證明所有 LINE 收訊正常。[健康狀態與排錯](CLI.md#receiver-health)。
 - **自動與立即更新：**OpenChat 改為單一帳號事件入口，預設每 15 秒集中查詢並加入 ±20% 抖動，只對已指定房間限量補取。畫面更新預設 15 秒；「監控」頁的「每 … 秒更新」可存為全域 3–3600 秒。既存設定保留，原本存為 60 秒者需在此改為 15。Talk 在持久保存後等 250 毫秒再發長輪詢；連續快速空回應會放慢至最多 5 秒。其 180 秒期限與健康門檻分開，安靜的請求可能先變 `stale`，不等於已逾時。`refresh` 立即讀取指定聊天室，不送已讀回條、不重設游標；上游失敗不以快取假裝成功。集中查詢不保證總請求更少。[同步設計、遷移與流量取捨](CLI.md#central-openchat-sync-and-recovery)。
 - **除錯紀錄：**在「紀錄」頁開啟「除錯紀錄」，可記錄每次畫面更新、LINE 輪詢、帳號驗證及立即更新訊息的狀態、耗時與錯誤類型。預設關閉，設定會保存；關閉後停止新增除錯項目。紀錄不含訊息內容或憑證，共保留最近 2,000 筆活動，頁面顯示最近 80 筆。
 - **有限讀取：**`read`／`refresh` 每頁最多 100 則。Talk 只取近期訊息，OpenChat 用回傳游標讀取有限頁面。核對 `coverage`、`upstreamError`、本機備援；不能宣稱全部歷史、全部聊天室或 LINE 原生「未讀」。
-- **搜尋與事件分頁：**搜尋只含已封存的可解密文字，不含附件或未捕捉訊息。`hasMore: true` 時維持查詢／篩選，以 `--before NEXT_BEFORE` 繼續，`NEXT_BEFORE` 取自 `nextBefore`；**空結果頁也要繼續**。`events` 保存 `cursor`，下次用 `--after EVENTS_CURSOR`。這些指令不會自動持續輪詢或建立 AI 排程。[分頁與結束代碼](CLI.md#commands-and-pagination)、[搜尋限制](SEARCH.md)。
+- **搜尋與事件分頁：**搜尋只含已封存的可解密文字，不含附件或未捕捉訊息。`hasMore: true` 時維持查詢／篩選，以 `--before NEXT_BEFORE` 繼續，`NEXT_BEFORE` 取自 `nextBefore`；**空結果頁也要繼續**。`events` 保存 `cursor`，下次用 `--after EVENTS_CURSOR`。查詢最近事件時，第一次的 `AFTER` 以 `accounts[].monitor.lastSequence` 減去所需筆數（最小 0），不要從 0 開始翻頁。這些指令不會自動持續輪詢或建立 AI 排程。[分頁與結束代碼](CLI.md#commands-and-pagination)、[搜尋限制](SEARCH.md)。
 
 資料指令提供 JSON 標準輸出，結果可能含私人聊天內容。MCP 使用閘道 `/mcp` 的無狀態 Streamable HTTP；HTTP 使用 `/api/v1`。同一台 Windows／Mac／Linux 上可用 `linebridge codex preview` → `install`，明確選擇專案或使用者範圍，確認預覽後安裝 Codex MCP；`linebridge mcp` stdio 轉接器沿用既有受保護 profile，不複製 token，預設只開放讀取工具。另提供 `verify` 與需預覽確認的 `uninstall`。[Codex 安裝、驗證與移除](CODEX.md)。這不會替雲端 Dot 註冊直接 MCP 存取。遠端須使用 HTTPS、窄範圍到期 token，必要時加上 Cloudflare Access 憑證；本機精靈 profile 不能透過通道使用。[MCP 用戶端設定與主機限制](CONNECTIONS.md#mcp-client-setup)、[OpenAPI](openapi.json)。
 

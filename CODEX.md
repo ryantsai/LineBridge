@@ -8,12 +8,15 @@ arguments or generated files. The adapter does not start LineBridge, enroll a
 profile, change gateway grants, create a tunnel or log in to LINE.
 
 This workflow requires Windows/macOS, Node 24+ (included in portable bundles),
-and a Codex client running on that same computer and OS user. Keep the complete
+and a Codex client running on that same computer and OS user. On Linux, codex
+commands stop with `codex_platform_unsupported` (exit 6) without changing
+anything; add the `linebridge mcp` entry to Codex manually. Keep the complete
 LineBridge installation in place. The generated command uses absolute paths to
 its Node runtime and CLI script, including for npm/source installations. Replace
 `linebridge` in the examples with your actual launcher (`./linebridge` on macOS,
-`.\linebridge.cmd` on Windows, or `node bin/linebridge.mjs` in a prepared source
-checkout).
+`& 'runtime\node.exe' 'app\bin\linebridge.mjs'` from the bundle folder in Windows
+PowerShell, or `node bin/linebridge.mjs` in a prepared source checkout). Agents
+avoid `linebridge.cmd` because cmd.exe rewrites arguments.
 
 ## 先預覽，再確認安裝
 
@@ -117,10 +120,9 @@ before preview and immediately before replacement. On macOS, ACLs, BSD flags and
 For an existing file, the replacement candidate must have identical supported
 metadata, including the exact provenance bytes, or the operation is refused.
 A newly created file may retain the provenance attached by macOS. On Windows, non-owner files,
-custom/protected/noncanonical ACLs, any system ACL (SACL), and attributes other
-than Normal/Archive are refused. Windows inspection requests audit metadata too;
-if the current user cannot read it, automatic changes are blocked even for an
-otherwise ordinary file. The installer never elevates or changes privileges.
+custom/protected/noncanonical ACLs and attributes other than Normal/Archive are
+refused. Audit entries (SACL) are not inspected: reading them needs
+SeSecurityPrivilege, which standard, non-elevated users lack. The installer never elevates or changes privileges.
 An unavailable or unrecognized metadata inspection also fails closed. Use manual
 Codex configuration for these cases; there is no bypass flag.
 
@@ -213,7 +215,7 @@ layer directly to preserve comments and require a scope-specific review.
 
 Metadata handling follows Apple's [ls](https://github.com/apple-oss-distributions/file_cmds/blob/main/ls/ls.1)
 and [stat](https://github.com/apple-oss-distributions/file_cmds/blob/main/stat/stat.1)
-interfaces, Microsoft's [ACL inspection including audit metadata](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-acl),
+interfaces, Microsoft's [ACL inspection](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-acl),
 and its [ReplaceFile preservation and failure contract](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew).
 
 Local Codex configuration does not register a cloud Dot or ChatGPT web connector.

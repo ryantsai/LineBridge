@@ -41,3 +41,15 @@ test('connector packages have fixed platform digests and refuse changed download
   for(const key of [['win32','x64'],['darwin','arm64'],['darwin','x64']])assert.match(connectorPlan('ngrok',...key).sha256,/^[a-f0-9]{64}$/);
   assert.throws(()=>verifiedDownload(Buffer.from('unexpected binary'),'0'.repeat(64)),{code:'connector_checksum_failed'});
 });
+test('dashboard status reuses a recent Tailscale read and releases unread connector health bodies',async t=>{
+  const {tunnels}=fixture(t),calls=[];t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-10-07T00:00:00Z')});
+  tunnels.tailscale='synthetic-tailscale';tunnels.ts=async args=>{calls.push(args.join(' '));return {BackendState:'Running'};};
+  await tunnels.status();await tunnels.status();assert.deepEqual(calls,['status --json'],'a burst of dashboard refreshes runs Tailscale once');
+  t.mock.timers.tick(5000);await tunnels.status();assert.equal(calls.length,2);
+  tunnels.configure({provider:'local'});await tunnels.status();assert.equal(calls.length,3,'a configuration change is never answered from the cache');
+  let cancelled=0;t.mock.method(globalThis,'fetch',async url=>new Response(new ReadableStream({cancel(){cancelled++;}}),{status:String(url).endsWith('/ready')?200:503}));
+  tunnels.configure({provider:'cloudflare_quick'});tunnels.child={};tunnels.quickHost='synthetic.trycloudflare.com';
+  assert.equal((await tunnels.status()).connected,true);assert.equal(cancelled,1,'the unread /ready body is released');
+  tunnels.child=null;tunnels.configure({provider:'ngrok'});tunnels.child={};tunnels.ngrokHost='synthetic.ngrok.app';
+  assert.equal(await tunnels.ngrokReady(),false);assert.equal(cancelled,2,'an unread failed ngrok API body is released');tunnels.child=null;
+});

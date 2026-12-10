@@ -121,7 +121,7 @@ const wizard=createWizard({escape,action,nice,avatar,getState:()=>state,getSelec
   tryDemo,
   getChats:()=>chats,
   openChat:()=>$('#chat-dialog').showModal(),
-  discover:async id=>{const data=await api(`/accounts/${id}/discover`,{method:'POST',body:'{}'});if(id===selectedAccount){chats=data.chats;renderAccountPane();}if(data.warnings.length)toast('部分聊天室探索失敗，請確認清單或新增已知 ID。',true);await refresh();return data.chats;},
+  discover:async id=>{const data=await api(`/accounts/${id}/discover`,{method:'POST',body:'{}'});showDiscoveredChats(id,data.chats);if(data.warnings.length)toast('部分聊天室探索失敗，請確認清單或新增已知 ID。',true);await refresh();return data.chats;},
   enable:async(id,body)=>{try{await api(`/accounts/${id}/local-setup`,{method:'POST',body:JSON.stringify(body)});}finally{await refresh();await loadChats();}},
   // Chats first, so the wizard re-syncs against the saved monitoring selection.
   updateScope:async(id,body)=>{try{await api(`/accounts/${id}/local-setup/scope`,{method:'PUT',body:JSON.stringify(body)});toast('已更新本機 AI 聊天室範圍；設定檔與憑證不變。');}finally{await loadChats();await refresh();}},
@@ -205,7 +205,7 @@ function renderAccountPane(){
   $('#resume-account')?.addEventListener('click',()=>action(reconnect));
   $('#disconnect-account')?.addEventListener('click',()=>action(async()=>{await api(`/accounts/${a.id}/disconnect`,{method:'POST',body:'{}'});await refresh();await loadChats();}));
   $('#remove-account').addEventListener('click',()=>action(async()=>{if(!confirm(`移除「${accountName(a)}」？登入憑證與封存訊息都會刪除。`))return;await api(`/accounts/${a.id}`,{method:'DELETE'});selectedAccount=null;selectedChat=null;chats=[];await refresh();renderAccountPane();}));
-  $('#discover-chats').addEventListener('click',()=>action(async()=>{const button=$('#discover-chats');button.disabled=true;button.classList.add('busy');try{const result=await api(`/accounts/${a.id}/discover`,{method:'POST',body:'{}'});chats=result.chats;toast(`找到 ${chats.length} 個聊天室${result.warnings.length?'（部分探索失敗）':''}`,!!result.warnings.length);await refresh();renderAccountPane();}finally{button.disabled=a.status!=='connected';button.classList.remove('busy');}}));
+  $('#discover-chats').addEventListener('click',()=>action(async()=>{const button=$('#discover-chats');button.disabled=true;button.classList.add('busy');try{const result=await api(`/accounts/${a.id}/discover`,{method:'POST',body:'{}'});showDiscoveredChats(a.id,result.chats);toast(`找到 ${result.chats.length} 個聊天室${result.warnings.length?'（部分探索失敗）':''}`,!!result.warnings.length);await refresh();}finally{button.disabled=a.status!=='connected';button.classList.remove('busy');}}));
   $('#chat-filter').addEventListener('change',event=>{chatFilter=event.target.value;renderChatList();});
   $('#chat-ai-filter').addEventListener('change',event=>{chatAiFilter=event.target.value;renderChatList();});
   $('#add-chat').addEventListener('click',()=>$('#chat-dialog').showModal());
@@ -217,7 +217,7 @@ function renderAutoMonitorSetting(a){
   const active=!!a.localSetup?.grantActive,mismatch=active&&a.localSetup.selectionChanged===true;
   if(!savingAutoMonitor.has(a.id))toggle.checked=active&&a.localSetup.autoMonitorNewChats===true;
   toggle.disabled=!active||savingAutoMonitor.has(a.id);
-  $('#account-auto-monitor-help').textContent=active?`監聽時每 ${state.refresh?.intervalSeconds??15} 秒探索；新聊天室會自動開放 AI 讀取與傳送並封存。關閉後保留已加入的聊天室。${mismatch?' 監控中的聊天室與本機 AI 授權範圍不一致，請用設定精靈確認並更新範圍。':''}`:'先完成設定精靈並啟用本機 AI，即可自動加入新聊天室。';
+  $('#account-auto-monitor-help').textContent=active?`監聽時每 5 分鐘探索（失敗時延長，最長 60 分鐘）；新聊天室會自動開放 AI 讀取與傳送並封存。關閉後保留已加入的聊天室。${mismatch?' 監控中的聊天室與本機 AI 授權範圍不一致，請用設定精靈確認並更新範圍。':''}`:'先完成設定精靈並啟用本機 AI，即可自動加入新聊天室。';
   $('#account-setup').hidden=active&&!mismatch;
 }
 async function saveAutoMonitorSetting(id,enabled){
@@ -245,6 +245,9 @@ function flushDiscoveredChats(){
   for(const option of filter?.options??[])option.textContent=filterLabel(option.value);
   renderChatList();chatListRefreshPending=false;
 }
+// Manual and wizard discovery take the same path as automatic discovery: the
+// sidebar changes, while the open reader, its draft and send intent stay put.
+function showDiscoveredChats(id,next){if(id!==selectedAccount)return;chats=next;chatListRefreshPending=true;flushDiscoveredChats();}
 function filterLabel(kind){return `${kind==='all'?'全部':nice(kind)} (${chats.filter(c=>kind==='all'||c.kind===kind).length})`;}
 function aiFilterLabel(value){return `${value==='all'?'所有聊天室':value==='monitored'?'AI 監控':'非 AI 監控'} (${chats.filter(c=>value==='all'||!!c.enabled===(value==='monitored')).length})`;}
 function renderChatMonitoring(){

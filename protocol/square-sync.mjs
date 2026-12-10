@@ -2,6 +2,7 @@ import timers from 'node:timers/promises';
 import {squareMessages} from '../server/drivers.mjs';
 import {SQUARE_CONCURRENCY,SQUARE_RECONCILE_MS} from '../server/monitor-policy.mjs';
 import {rpcDiagnostic} from '../server/rpc-transport.mjs';
+import {accountDiagnostic} from '../server/account-health.mjs';
 import {squarePageDiagnostic} from './pagination-diagnostics.mjs';
 
 export const SQUARE_BASELINE_PAGE_DELAY_MS=250;
@@ -29,7 +30,7 @@ export function squareEventRooms(events,rooms){
 }
 
 export class SquareRoom {
-  constructor(id,{fresh=false}={}){this.id=id;this.fresh=fresh;this.active=true;this.abort=new AbortController();this.initialized=false;this.baseline=true;this.recovery=true;this.page=0;this.lastReconcile=0;}
+  constructor(id,{fresh=false}={}){this.id=id;this.fresh=fresh;this.active=true;this.abort=new AbortController();this.initialized=false;this.baseline=true;this.recovery=true;this.page=0;this.lastReconcile=0;this.retries=0;this.retryAt=0;}
   stop(){this.active=false;this.abort.abort();}
   async drain(monitor,signal,{shared=false}={}){
     signal=AbortSignal.any([signal,this.abort.signal]);
@@ -71,10 +72,12 @@ export class SquareRoom {
         // Only ACKed pages change the in-memory cursor or readiness.
         this.cursor=response.syncToken;this.baseline=baseline;signal.throwIfAborted();
         monitor.status(this.id,response.events.length?'initializing':'running',undefined,true,{keepError:shared,...(diagnostic?{pagination:{...diagnostic,checkpointSucceeded:true,baselineAfter:baseline,elapsedMs:Date.now()-started}}:{})});
-        if(!response.events.length){this.recovery=false;this.lastReconcile=Date.now();return true;}
+        if(!response.events.length){this.recovery=false;this.retries=this.retryAt=0;this.lastReconcile=Date.now();return true;}
         // Empty events, not an opaque continuation flag, delimit room catch-up.
-        // An unchanged token yields at the regular interval instead of spinning.
-        if(!advanced||count+1===SQUARE_BASELINE_MAX_PAGES||Date.now()-burstStarted>=SQUARE_BASELINE_BURST_MS)return false;
+        // An unchanged token cannot progress: yield instead of spinning, and let
+        // the account scheduler isolate the room rather than hold the batch.
+        if(!advanced)return 'stalled';
+        if(count+1===SQUARE_BASELINE_MAX_PAGES||Date.now()-burstStarted>=SQUARE_BASELINE_BURST_MS)return false;
         await pause(SQUARE_BASELINE_PAGE_DELAY_MS,signal);
       }
       return false;
@@ -85,29 +88,53 @@ export class SquareRoom {
   }
 }
 
+// Throttling (429/Retry-After) and authentication failures concern the whole
+// account and still stall its batch. Any other room failure stays in that room.
+function accountWide(error){
+  const meta=rpcDiagnostic(error),code=error?.data?.errorCode??error?.data?.code;
+  return meta.httpStatus===429||meta.retryAfterMs!==undefined||[401,403].includes(meta.httpStatus)||error?.name==='ClientClosed'||code==='AUTHENTICATION_FAILURE'||accountDiagnostic(error).kind==='auth';
+}
+const due=room=>!(room.retryAt>Date.now());
+
 // One account feed; at most two room hydration requests concurrently. A batch
-// stays uncommitted until every selected target finishes durable catch-up. Room
-// checkpoints allow replay after crash without losing an already archived page.
+// stays uncommitted until every healthy target finishes durable catch-up. A room
+// that fails or cannot advance leaves the batch and recovers from its own durable
+// cursor after a bounded per-room backoff, so it never holds the other rooms.
+// Room checkpoints allow replay after crash without losing an archived page.
 export class SquareSync {
   constructor(monitor){this.monitor=monitor;this.rooms=monitor.rooms;this.changed=new AbortController();}
   update(chats){
     let changed=false;
     const selected=new Set(chats.filter(c=>c.kind==='openchat').map(c=>c.id));
-    for(const [id,room] of this.rooms)if(!selected.has(id)){room.stop();this.rooms.delete(id);this.monitor.status(id,'stopped');changed=true;}
+    for(const [id,room] of this.rooms)if(!selected.has(id)){
+      room.stop();this.rooms.delete(id);this.monitor.status(id,'stopped');changed=true;
+      // A later selection, even the first one after a restart, must start from a
+      // fresh baseline: never archive messages from the excluded period.
+      void Promise.resolve().then(()=>this.monitor.driver.storage.set(`monitor.square:${id}`,{ready:false})).catch(()=>{});
+    }
     for(const id of selected)if(!this.rooms.has(id)){this.rooms.set(id,new SquareRoom(id,{fresh:this.initialized}));this.monitor.pollStates.delete(id);changed=true;}
     this.initialized=true;
     if(changed){this.changed.abort();this.changed=new AbortController();}
     if(!this.task)this.task=this.run();
   }
+  isolate(room,error,stage,started,timeoutMs){
+    const m=this.monitor,retryInMs=m.retryDelay(room.retries++,error);room.recovery=true;room.retryAt=Date.now()+retryInMs;
+    if(room.active&&this.rooms.get(room.id)===room)m.status(room.id,'retrying','monitor_poll_failed',false,{diagnostic:m.diagnostic(error,stage,Date.now()-started,timeoutMs,retryInMs)});
+  }
   async hydrate(targets,signal){
     const entries=[...targets],m=this.monitor;let index=0,failed;
     await Promise.all(Array.from({length:Math.min(SQUARE_CONCURRENCY,entries.length)},async()=>{
       while(index<entries.length&&!failed&&!signal.aborted){
-        const room=entries[index++];
+        const room=entries[index++],started=Date.now();
         if(!room.active||this.rooms.get(room.id)!==room){targets.delete(room);continue;}
-        try{if(await room.drain(m,signal,{shared:true}))targets.delete(room);}
-        catch(error){
-          const metadata=rpcDiagnostic(error?.squareFailure?error.error:error),prior=rpcDiagnostic(failed?.squareFailure?failed.error:failed);
+        try{
+          const drained=await room.drain(m,signal,{shared:true});
+          if(drained===true)targets.delete(room);
+          else if(drained==='stalled'){targets.delete(room);this.isolate(room,Object.assign(new Error('Square room cursor stalled'),{name:'RequestError'}),'poll',started,m.driver.client.config?.timeout??30000);}
+        }catch(error){
+          const cause=error?.squareFailure?error.error:error;
+          if(error?.squareFailure&&!accountWide(cause)){targets.delete(room);this.isolate(room,cause,error.stage,error.started,error.timeoutMs);continue;}
+          const metadata=rpcDiagnostic(cause),prior=rpcDiagnostic(failed?.squareFailure?failed.error:failed);
           if(!failed||(metadata.retryAfterMs??0)>(prior.retryAfterMs??0)||metadata.httpStatus===429&&prior.httpStatus!==429&&!prior.retryAfterMs)failed=error;
         }
       }
@@ -124,16 +151,18 @@ export class SquareSync {
         if(!loaded){const saved=await m.driver.storage.get(SQUARE_ACCOUNT_KEY);signal.throwIfAborted();cursor=token(saved?.syncToken)?{syncToken:saved.syncToken,...(token(saved.continuationToken)?{continuationToken:saved.continuationToken}:{})}:{};loaded=true;}
         if(!pending){
           stage='poll';started=Date.now();if(!feedPages)burstStarted=started;
-          for(const id of this.rooms.keys())m.status(id,'polling',undefined,false,{pollTimeoutMs:timeoutMs,source:'account_events'});
+          // A room waiting out its own backoff is not polled, so it keeps its
+          // retry status; its recovery drain later covers any notification.
+          for(const room of this.rooms.values())if(due(room))m.status(room.id,'polling',undefined,false,{pollTimeoutMs:timeoutMs,source:'account_events'});
           const response=page(await m.request(signal,()=>m.driver.client.square.fetchMyEvents({limit:100,...cursor})));
           signal.throwIfAborted();
           const mentioned=squareEventRooms(response.events,this.rooms),targets=new Set();
-          for(const room of this.rooms.values())if(room.recovery||!room.initialized||room.baseline||mentioned.has(room.id)||Date.now()-room.lastReconcile>=SQUARE_RECONCILE_MS)targets.add(room);
+          for(const room of this.rooms.values())if(due(room)&&(room.recovery||!room.initialized||room.baseline||mentioned.has(room.id)||Date.now()-room.lastReconcile>=SQUARE_RECONCILE_MS))targets.add(room);
           pending={response,targets,rooms:[...this.rooms.values()]};
         }
         // A selection change can interrupt hydration while retaining the account
         // page for replay. Newly selected room generations need their own baseline.
-        for(const room of this.rooms.values())if(!room.initialized||room.recovery)pending.targets.add(room);
+        for(const room of this.rooms.values())if(due(room)&&(!room.initialized||room.recovery))pending.targets.add(room);
         stage='process';await this.hydrate(pending.targets,signal);
         if(pending.targets.size){feedPages=0;await m.waitForNextPoll(signal,{jitter:true});continue;}
         stage='checkpoint';

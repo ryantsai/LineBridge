@@ -8,7 +8,7 @@ Researched and implemented against the installed `lineclientbot` 0.1.3 package o
 | This account | The signed-in account's current profile | `senderNameSource: account_profile`; the local UI labels its messages `我` |
 | OpenChat | Event `senderDisplayName` when present; otherwise Square `getSquareMembers({ request: { mids } })`, using `SquareMember.displayName` | `senderNameSource: openchat_event / openchat_profile` |
 
-The installed definitions are in `dist/types/types/line/line_types.d.ts`: `Contact`, `ContactEntry`, `GetContactsV2Response`, `GetSquareMembersRequest`, `GetSquareMembersResponse`, and `SquareMember`. The Talk and Square service implementations and Thrift serializer confirm the different argument envelopes. OpenChat member identities use the Square namespace; a personal contact alias is never substituted for an OpenChat nickname.
+The installed definitions are in `node_modules/@evex-dev/linejs-types/dist/line_types.d.mts`: `Contact`, `ContactEntry`, `GetContactsV2Response`, `GetSquareMembersRequest`, `GetSquareMembersResponse`, and `SquareMember`. The Talk and Square service implementations and Thrift serializer confirm the different argument envelopes. OpenChat member identities use the Square namespace; a personal contact alias is never substituted for an OpenChat nickname.
 
 Names are added to both bounded history reads and newly captured monitored messages. Contact discovery also prefers the account's overridden name, and seeds the same resolver. Existing encrypted inbox entries are enriched from the account's encrypted name cache on reads. A history read can resolve missing names in retained messages as well.
 

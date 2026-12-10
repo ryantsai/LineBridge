@@ -2,10 +2,9 @@ import express from 'express';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { ZodError } from 'zod';
 import { adminActor, localActor } from './hub.mjs';
 import { directLocalRequest, browserRequest } from './local-access.mjs';
-import { fail, publicError } from './errors.mjs';
+import { fail, publicError, requestError } from './errors.mjs';
 import { mcpHandler } from './mcp.mjs';
 import { openapi } from './openapi.mjs';
 import {Cloudflare,CALLBACK} from './cloudflare.mjs';
@@ -14,6 +13,8 @@ import {LocalSetup} from './local-setup.mjs';
 import {ChatAccess} from './chat-access.mjs';
 
 function freshQuery(req){if(req.query.fresh===undefined)return false;if(!['true','false'].includes(req.query.fresh))fail(400,'invalid_input','fresh must be true or false.');return req.query.fresh==='true';}
+// A body the JSON parser skipped (wrong or missing Content-Type) is rejected before any dispatch.
+function jsonBody(req){if(req.body===null||typeof req.body!=='object'||Array.isArray(req.body))fail(400,'invalid_json','Send a JSON object body with Content-Type: application/json.');return req.body;}
 function harden(app) {
   app.disable('x-powered-by');app.set('trust proxy',false);
   app.use((req,res,next)=>{
@@ -21,11 +22,13 @@ function harden(app) {
       'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});next();
   });
 }
-function errors(error,req,res,next) {
+// The gateway maps unexpected failures to internal_error; the dashboard keeps its existing mapping.
+const errors=internal=>(error,req,res,next)=>{
   if(res.headersSent)return next(error);
-  const e=error instanceof ZodError ? {status:400,code:'invalid_input',message:'Invalid request fields.'} : error?.type==='entity.parse.failed' ? {status:400,code:'invalid_json',message:'Invalid JSON body.'} : error?.type==='entity.too.large' ? {status:413,code:'body_too_large',message:'Request is too large.'} : publicError(error);
-  res.status(e.status).json({error:e.code,message:e.message});
-}
+  const e=error?.type==='entity.parse.failed' ? {status:400,code:'invalid_json',message:'Invalid JSON body.'} : error?.type==='entity.too.large' ? {status:413,code:'body_too_large',message:'Request is too large.'} : requestError(error,internal);
+  if(e.retryAfter)res.set('Retry-After',String(e.retryAfter));
+  res.status(e.status).json({error:e.code,message:e.message,...(e.field?{field:e.field}:{})});
+};
 export function createApps({hub,tunnels,root,adminPort=3210,gatewayPort=3211,cloudflare=new Cloudflare(hub.store,hub.vault,adminPort),instance=null,dataDir=null,shutdown,prepareMaintenance,requireToken=true,localSetup=new LocalSetup(hub,{gatewayPort})}) {
   const admin=express(),gateway=express();harden(admin);harden(gateway);
   const jobs=new Set();let draining=false;
@@ -59,7 +62,7 @@ export function createApps({hub,tunnels,root,adminPort=3210,gatewayPort=3211,clo
     try{await cloudflare.finish(req.query);res.type('html').send('<!doctype html><html lang="zh-TW"><meta charset="utf-8"><title>LineBridge</title><h1>Cloudflare 已連接</h1><p>可以關閉這個分頁，返回 LineBridge。</p></html>');}
     catch(error){res.status(publicError(error).status).type('html').send('<!doctype html><html lang="zh-TW"><meta charset="utf-8"><title>LineBridge</title><h1>Cloudflare 授權未完成</h1><p>請返回 LineBridge 重新連接。</p></html>');}
   }));
-  const authentication=()=>!requireToken&&tunnels.config().provider==='local'?'local':'token';
+  const authentication=()=>!requireToken&&tunnels.config().provider==='local'?'local':'token';hub.authentication=authentication;
   const chatAccess=new ChatAccess(localSetup,{authentication});
   admin.get('/admin/discovery',(req,res)=>res.json({version:VERSION,instance,cli:{node:process.execPath,script:join(root,'bin/linebridge.mjs'),platform:process.platform},gatewayEnabled:hub.store.setting('aiEnabled',true),profiles:localSetup.discover()}));
   // Service identity for `linebridge status`, `stop` and the tray. Unlike /state it
@@ -105,7 +108,7 @@ export function createApps({hub,tunnels,root,adminPort=3210,gatewayPort=3211,clo
   }));
   admin.get('/admin/accounts/:id/chats/:chatId/messages',asyncRoute(async(req,res)=>res.json(await hub.read(adminActor,req.params.id,req.params.chatId,Number(req.query.limit ?? 30),req.query.cursor,freshQuery(req)))));
   admin.get('/admin/accounts/:id/chats/:chatId/text-capability',asyncRoute(async(req,res)=>res.json(await hub.textCapability(adminActor,req.params.id,req.params.chatId))));
-  admin.post('/admin/accounts/:id/chats/:chatId/messages',asyncRoute(async(req,res)=>res.json(await hub.send(adminActor,req.params.id,req.params.chatId,req.body.text,req.body.idempotencyKey,'text',{acknowledgeOaTransport:req.body.acknowledgeOaTransport}))));
+  admin.post('/admin/accounts/:id/chats/:chatId/messages',asyncRoute(async(req,res)=>{const body=jsonBody(req);res.json(await hub.send(adminActor,req.params.id,req.params.chatId,body.text,body.idempotencyKey,'text',{acknowledgeOaTransport:body.acknowledgeOaTransport}));}));
   admin.post('/admin/tokens',(req,res)=>res.status(201).json(hub.createToken(req.body)));
   admin.put('/admin/tokens/:id/grants',(req,res)=>res.json(hub.updateTokenScope(req.params.id,req.body)));
   admin.delete('/admin/tokens/:id',(req,res)=>{hub.store.revoke(req.params.id);hub.store.audit('local-admin','token.revoke',null,null,'ok');res.json({ok:true});});
@@ -128,7 +131,7 @@ export function createApps({hub,tunnels,root,adminPort=3210,gatewayPort=3211,clo
     res.once('finish',()=>{void shutdown().catch(()=>{process.exitCode=1;});});res.json({stopping:true});
   }));
   admin.use(express.static(join(root,'public'),{index:'index.html',etag:false,maxAge:0}));
-  admin.use((req,res)=>res.status(404).json({error:'not_found'}));admin.use(errors);
+  admin.use((req,res)=>res.status(404).json({error:'not_found'}));admin.use(errors(false));
 
   let accessKeyset,accessIssuer;
   gateway.use((req,res,next)=>{
@@ -162,19 +165,21 @@ export function createApps({hub,tunnels,root,adminPort=3210,gatewayPort=3211,clo
   }));
   gateway.use(express.json({limit:'32kb'}));
   gateway.use(admission);
+  // Each request was metered once on arrival; an MCP batch spends one unit per JSON-RPC message.
+  gateway.use((req,res,next)=>{if(req.path==='/mcp'&&Array.isArray(req.body)&&req.body.length>1)hub.limit(req.actor,false,req.body.length-1);req.actor={...req.actor,metered:true};next();});
   gateway.get('/api/v1/version',(req,res)=>res.json({service:'LineBridge',version:VERSION}));
   gateway.get('/api/v1/status',(req,res)=>res.json({enabled:true,authentication:req.actor.local?'local':'token',accounts:hub.accounts(req.actor),setup:{dashboard:`http://127.0.0.1:${adminPort}`,mcp:`http://127.0.0.1:${gatewayPort}/mcp`,steps:['Pair your LINE account by scanning its QR code on your phone.','Designate chats, enable monitoring and create a scoped AI token.','Start a tunnel on this PC and connect your cloud AI with its HTTPS URL and token.']}}));
   gateway.get('/api/v1/accounts',(req,res)=>res.json(hub.accounts(req.actor)));
-  gateway.get('/api/v1/accounts/:id/chats',(req,res)=>res.json(hub.chats(req.actor,req.params.id)));
+  gateway.get('/api/v1/accounts/:id/chats',(req,res)=>res.json(hub.chats(req.actor,req.params.id,{query:req.query.query,kind:req.query.kind})));
   gateway.get('/api/v1/accounts/:id/events',(req,res)=>res.json(hub.events(req.actor,req.params.id,Number(req.query.after??0),Number(req.query.limit??100))));
-  gateway.post('/api/v1/messages/search',(req,res)=>res.json(hub.search(req.actor,req.body)));
+  gateway.post('/api/v1/messages/search',(req,res)=>res.json(hub.search(req.actor,jsonBody(req))));
   gateway.get('/api/v1/accounts/:id/chats/:chatId/messages',asyncRoute(async(req,res)=>res.json(await hub.read(req.actor,req.params.id,req.params.chatId,Number(req.query.limit ?? 30),req.query.cursor,freshQuery(req)))));
-  gateway.post('/api/v1/accounts/:id/chats/:chatId/messages',asyncRoute(async(req,res)=>res.json(await hub.send(req.actor,req.params.id,req.params.chatId,req.body.text,req.headers['idempotency-key'],'text',{acknowledgeOaTransport:req.body.acknowledgeOaTransport}))));
+  gateway.post('/api/v1/accounts/:id/chats/:chatId/messages',asyncRoute(async(req,res)=>{const body=jsonBody(req);res.json(await hub.send(req.actor,req.params.id,req.params.chatId,body.text,req.headers['idempotency-key'],'text',{acknowledgeOaTransport:body.acknowledgeOaTransport}));}));
   gateway.get('/openapi.json',(req,res)=>res.json(openapi));
   gateway.get('/api/v1/accounts/:id/chats/:chatId/messages/:messageId/media',asyncRoute(async(req,res)=>{res.set('Cache-Control','no-store');res.json(await hub.media(req.actor,req.params.id,req.params.chatId,req.params.messageId));}));
-  gateway.post('/api/v1/accounts/:id/chats/:chatId/flex',asyncRoute(async(req,res)=>res.json(await hub.sendFlex(req.actor,req.params.id,req.params.chatId,req.body,req.headers['idempotency-key']))));
+  gateway.post('/api/v1/accounts/:id/chats/:chatId/flex',asyncRoute(async(req,res)=>res.json(await hub.sendFlex(req.actor,req.params.id,req.params.chatId,jsonBody(req),req.headers['idempotency-key']))));
   gateway.post('/mcp',asyncRoute((req,res)=>mcpHandler(hub,req,res)));
   gateway.all('/mcp',(req,res)=>res.status(405).json({error:'method_not_allowed',message:'Use stateless Streamable HTTP POST.'}));
-  gateway.use((req,res)=>res.status(404).json({error:'not_found'}));gateway.use(errors);
+  gateway.use((req,res)=>res.status(404).json({error:'not_found'}));gateway.use(errors(true));
   return {admin,gateway,async drain(){draining=true;while(jobs.size)await Promise.allSettled([...jobs]);}};
 }

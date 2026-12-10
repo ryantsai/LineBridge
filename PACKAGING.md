@@ -6,19 +6,9 @@ LineBridge ships portable bundles with Node, the shared service, browser dashboa
 
 Extract the whole archive. Use **linebridge.cmd** on Windows or **./linebridge** on macOS and Linux. Node/npm and compilers are not needed on the user's computer. Windows tray uses .NET Framework 4.8; macOS uses AppKit.
 
-The LINE dependency is the official JSR `@evex/linejs` 3.4.2, pinned through `npm:@jsr/evex__linejs@3.4.2` with tarball integrity in the lockfile. Portable releases bundle it and require no registry setup on the target computer. Source builds and headless npm archive installations need the project `.npmrc` setting `@jsr:registry=https://npm.jsr.io`; add this line to the consuming project's existing `.npmrc` before installing the archive, without replacing unrelated settings. This is [JSR's documented npm compatibility configuration](https://jsr.io/docs/npm-compatibility). The repository includes it for `npm ci`; package smoke uses the same documented consumer configuration. Dependency install scripts can remain disabled. LineJS/types' MIT license, omitted from their JSR npm archives, is retained in `protocol/third-party-notices.txt`; bundled notices also enumerate nested dependency versions.
+The LINE dependency is the official `@evex/linejs` 3.6.13. It is installed from the public npm registry as `npm:@evex-dev/linejs@3.6.13`, the build the LineJS maintainers publish with npm provenance, and the lockfile pins its tarball integrity. Portable releases bundle it. Source builds and headless npm archive installations need no registry configuration, no `.npmrc` entry and no `overrides`. Dependency install scripts can remain disabled. Bundled notices list the nested dependency versions, and `protocol/third-party-notices.txt` keeps the LineJS MIT license and the protocol dependencies' notices.
 
-LineJS 3.4.2 requests Thrift `^0.20.0`. The project overrides it to `0.23.0`, which fixes [the recursion vulnerability](https://github.com/advisories/GHSA-r67j-r569-jrwp) and [the HTTP server vulnerabilities](https://github.com/advisories/GHSA-526f-jxpj-jmg2), with binary/compact wire compatibility covered by tests. Use `npm ci --ignore-scripts` after updating the checkout to install its locked dependencies before testing. Do not use `npm audit fix --force` for this warning: its suggested LineJS `0.0.2` downgrade can add an obsolete package alongside the alias without fixing the dependency actually used.
-
-Portable bundles include the patched Thrift from the build's lockfile. For a headless npm archive installation, merge the following into the consuming project's root `package.json` before installing; [npm does not apply dependency packages' overrides](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#overrides). A global archive installation does not inherit this repository's override. `npm run test:package-cli` checks a fresh installation with this consumer configuration, including the actual Thrift version and server imports.
-
-```json
-"overrides": {
-  "@evex/linejs": {
-    "thrift": "0.23.0"
-  }
-}
-```
+LineJS 3.6.13 requires Thrift `^0.25.0`. That range includes the fixes, first released in 0.23.0, for [the recursion vulnerability](https://github.com/advisories/GHSA-r67j-r569-jrwp) and [the HTTP server vulnerabilities](https://github.com/advisories/GHSA-526f-jxpj-jmg2). Tests cover binary and compact wire compatibility. After updating the checkout, run `npm ci --ignore-scripts` to install the locked dependencies before testing. Do not use `npm audit fix --force`: it can swap pinned packages for unrelated major versions. `npm run test:package-cli` installs the archive into a fresh project and checks the resolved Thrift version and the server imports.
 
 | Platform | Archive | Requirements |
 | --- | --- | --- |
@@ -38,7 +28,7 @@ Tunnel helpers are optional and downloaded separately through the dashboard; see
 
 ## Build and verify
 
-Build locally on the target OS with Node 26.5.0, npm dependencies, and tar. Windows also uses the OS .NET Framework C# compiler; macOS needs Xcode Command Line Tools (swiftc and codesign). Linux needs only Node, npm and tar; no compiler is required for the Linux bundle. The default architecture is the build process's architecture; `--arch x64` selects the Intel target. No Rust or Tauri dependencies are needed. Node runtime downloads are pinned and checked using packaging/portable-node.json. Windows cannot build or validate a Mac bundle.
+Build locally on the target OS with Node 24.24.0, npm dependencies, and tar. Windows also uses the OS .NET Framework C# compiler; macOS needs Xcode Command Line Tools (swiftc and codesign). Linux needs only Node, npm and tar; no compiler is required for the Linux bundle. The default architecture is the build process's architecture; `--arch x64` selects the Intel target. No Rust or Tauri dependencies are needed. Node runtime downloads are pinned and checked using packaging/portable-node.json. Windows cannot build or validate a Mac bundle.
 
 Run **npm run check**, **npm test**, **npm run test:smoke**, **npm run package:portable**, then **npm run test:portable**. Outputs are under release/portable/<platform>-<architecture> with SHA256SUMS.txt and build-info.json. Tests extract into paths containing spaces/Unicode with Node/npm removed from PATH, verify service/CLI behavior, and on Windows/macOS exercise native tray/controller startup and shutdown without opening a browser. These are local build commands; they do not require enabling or running GitHub Actions.
 
@@ -251,7 +241,7 @@ Start the **complete old bundle** with the recorded launch settings and original
 
 ## CLI archive
 
-Replace `VERSION` below with the actual release version. `npm run package` produces `release/npm/line-bridge-VERSION.tgz` with checksums and a manifest. File-list validation excludes private data, native executables, Rust sources, generated bundles and build trees. On a machine that can reach LINE, configure a consuming project with the JSR registry and Thrift override above, then use `npm install --ignore-scripts ./line-bridge-VERSION.tgz` and invoke its CLI with `npx --no-install linebridge`. Node 24+ must already be present. No install-time download/start/build scripts are attached. Scoped tokens are required by default. The archive is not published to the npm registry.
+Replace `VERSION` below with the actual release version. `npm run package` produces `release/npm/line-bridge-VERSION.tgz` with checksums and a manifest. File-list validation excludes private data, native executables, Rust sources, generated bundles and build trees. On a machine that can reach LINE, run `npm install --ignore-scripts ./line-bridge-VERSION.tgz` in a consuming project (no registry or override setup is needed) and invoke its CLI with `npx --no-install linebridge`. Node 24+ must already be present. No install-time download/start/build scripts are attached. Scoped tokens are required by default. The archive is not published to the npm registry.
 
 ## Verification
 

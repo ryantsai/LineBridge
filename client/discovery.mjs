@@ -1,4 +1,4 @@
-import {lstat} from 'node:fs/promises';
+import {lstat,realpath} from 'node:fs/promises';
 import {join,resolve,win32,posix} from 'node:path';
 import {defaultDataDirectory,metadata,validPort} from '../server/service-location.mjs';
 import {profileName,endpoint} from './credentials.mjs';
@@ -17,7 +17,10 @@ async function responseJson(response){
 
 export async function discoverLocal({dataDir,env=process.env,timeoutMs=7000,fetchImpl=fetch}={}){
   if(dataDir!==undefined&&(!dataDir.trim()||/[\x00-\x1f\x7f]/.test(dataDir)))usage('Supply the existing data directory.');
-  const data=resolve(dataDir??defaultDataDirectory({env}));
+  // The service records its canonical path; match status, which also uses realpath
+  // (drive-letter case, symlinks, junctions and 8.3 names would otherwise differ).
+  let data=resolve(dataDir??defaultDataDirectory({env}));
+  try{data=await realpath(data);}catch{}
   try{
     const stat=await lstat(join(data,'service.json'));
     if(!stat.isFile()||stat.size>16384)throw invalidMetadata();

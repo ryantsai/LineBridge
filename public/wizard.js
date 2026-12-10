@@ -5,6 +5,8 @@ import {copyText,reducedMotion} from './ui.js';
 
 // Views in reading order; moving forward slides left, back slides right.
 const order={welcome:0,stored:1,connect:2,chats:3,confirm:4};
+// The service sends its receiver threshold (refresh interval + 60 s); never assume one.
+export const staleText=ms=>Number.isSafeInteger(ms)&&ms>0?`超過 ${ms/1000} 秒未成功接收`:'超過接收健康門檻未成功接收';
 function hero(){
   const path='M128 100C170 26 270 26 312 100';
   const sparks=reducedMotion()?'':`<g class="hero-particles"><circle r="7" class="hero-spark-glow" filter="url(#hero-blur)"><animateMotion dur="2.8s" repeatCount="indefinite"><mpath href="#hero-path"/></animateMotion></circle><circle r="3.2" class="hero-spark"><animateMotion dur="2.8s" repeatCount="indefinite"><mpath href="#hero-path"/></animateMotion></circle><circle r="2.4" class="hero-spark dim"><animateMotion dur="2.8s" repeatCount="indefinite" calcMode="linear" keyTimes="0;.5;.5;1" keyPoints=".5;1;0;.5"><mpath href="#hero-path"/></animateMotion></circle></g>`;
@@ -74,7 +76,7 @@ export function createWizard(ctx){
     }
     if(step===2){
       const searching=root.querySelector('#setup-chat-search')===document.activeElement;
-      paint('chats',frame('選擇聊天室','AI 只能存取你勾選的聊天室。',`<div class="picker-tools"><div class="input-icon">${icon('search')}<label class="sr-only" for="setup-chat-search">搜尋聊天室名稱、類型或 ID</label><input id="setup-chat-search" type="search" placeholder="搜尋名稱、類型或 ID" value="${escape(chatSearch)}"></div><button class="btn" id="setup-discover" ${busy?'disabled':''}>${icon('refresh',busy?'spin':'')}探索</button><button class="btn ghost" id="setup-manual" ${busy?'disabled':''}>${icon('plus')}新增 ID</button></div><p class="picker-count" id="setup-chat-count" role="status" aria-live="polite"></p><div class="picker-list" id="setup-chat-list"></div><label class="toggle-card"><input type="checkbox" class="switch" id="setup-auto-monitor" ${autoMonitorNewChats?'checked':''} ${busy?'disabled':''}><span><strong>自動加入新聊天室</strong><small>監聽時每 ${ctx.getState()?.refresh?.intervalSeconds??15} 秒探索一次；新的一對一、群組與 OpenChat 會自動開放 AI 讀取與傳送並封存。</small></span></label>`,bottom('返回','下一步',busy||!chosen.size),chip(a)));
+      paint('chats',frame('選擇聊天室','AI 只能存取你勾選的聊天室。',`<div class="picker-tools"><div class="input-icon">${icon('search')}<label class="sr-only" for="setup-chat-search">搜尋聊天室名稱、類型或 ID</label><input id="setup-chat-search" type="search" placeholder="搜尋名稱、類型或 ID" value="${escape(chatSearch)}"></div><button class="btn" id="setup-discover" ${busy?'disabled':''}>${icon('refresh',busy?'spin':'')}探索</button><button class="btn ghost" id="setup-manual" ${busy?'disabled':''}>${icon('plus')}新增 ID</button></div><p class="picker-count" id="setup-chat-count" role="status" aria-live="polite"></p><div class="picker-list" id="setup-chat-list"></div><label class="toggle-card"><input type="checkbox" class="switch" id="setup-auto-monitor" ${autoMonitorNewChats?'checked':''} ${busy?'disabled':''}><span><strong>自動加入新聊天室</strong><small>監聽時每 5 分鐘探索一次（失敗時延長，最長 60 分鐘）；新的一對一、群組與 OpenChat 會自動開放 AI 讀取與傳送並封存，但其他 AI 用戶端也會取得的聊天室會略過並提示。</small></span></label>`,bottom('返回','下一步',busy||!chosen.size),chip(a)));
       const search=root.querySelector('#setup-chat-search');
       search.addEventListener('input',()=>{chatSearch=search.value;renderChatList();});
       root.querySelector('#setup-auto-monitor').addEventListener('change',event=>{autoMonitorNewChats=event.target.checked;});
@@ -106,7 +108,7 @@ export function createWizard(ctx){
   }
   function renderStatus(){
     const a=account(),setup=a?.localSetup,target=root.querySelector('#setup-status');if(!target)return;
-    const health={ready:'已就緒',sandbox:'沙盒已啟用，不連線 LINE',waiting:'等待每個接收串流首次成功',initializing:'正在建立接收起點',retrying:'接收串流重試中',stale:'超過 60 秒未成功接收',off:'接收已停止',disconnected:'帳號未連線',paused:'AI 存取已暫停',selection_changed:'監控中的聊天室與 AI 授權範圍不一致；請返回確認後按「更新範圍」',unavailable:'受保護的憑證儲存無法使用',profile_conflict:'本機設定檔與此授權不符',endpoint_changed:'閘道連接埠已變更；請停用後重新啟用',disabled:'未啟用、已撤銷或已到期'};
+    const health={ready:'已就緒',sandbox:'沙盒已啟用，不連線 LINE',waiting:'等待每個接收串流首次成功',initializing:'正在建立接收起點',retrying:'接收串流重試中',stale:staleText(setup?.monitor?.staleAfterMs??a?.monitor?.staleAfterMs),off:'接收已停止',disconnected:'帳號未連線',paused:'AI 存取已暫停',selection_changed:'監控中的聊天室與 AI 授權範圍不一致；請返回確認後按「更新範圍」',unavailable:'受保護的憑證儲存無法使用',profile_conflict:'本機設定檔與此授權不符',endpoint_changed:'閘道連接埠已變更；請停用後重新啟用',disabled:'未啟用、已撤銷或已到期'};
     const fine=setup?.ready||setup?.health==='sandbox',streams=Object.values(setup?.monitor?.streams??{}).filter(s=>s.channel!=='demo');
     const streamLabel={healthy:'正常',stale:'逾時',waiting:'等待中',initializing:'建立中',retrying:'重試中',disconnected:'未連線',off:'已停止',no_chats:'無聊天室'};
     const html=setup?.phase==='cleanup_required'?`<p class="status-line warn">${icon('alert')}存取已撤銷，但憑證清理未完成。解鎖憑證儲存後再按停用。</p>`:setup?.phase==='enabled'?`<p class="status-line ${fine?'good':'warn'}"><span class="dot ${fine?'good live':'warn'}"></span>${escape(health[setup.health]??setup.health)}</p>${streams.length?`<div class="streams">${streams.map(s=>`<span class="stream" title="最後成功：${escape(s.lastSuccessAt??'尚無紀錄')}"><span class="dot ${s.health==='healthy'?'good':''}"></span>${escape(s.channel==='talk'?'一對一與群組':'OpenChat')} · ${escape(streamLabel[s.health]??s.health)}</span>`).join('')}</div>`:''}`:'';

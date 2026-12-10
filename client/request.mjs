@@ -21,11 +21,20 @@ const errors = {
   idempotency_conflict:'This idempotency key belongs to a different message.', account_disconnected:'The account is disconnected.',
   login_required:'The account requires operator authorization.', account_not_found:'The account was not found.', not_found:'The endpoint was not found.',
   rate_limited:'Rate limit reached. Wait before making another explicit request.', account_busy:'The account has too many pending operations.',
-  gateway_paused:'The operator has paused client access.', upstream_unavailable:'The upstream operation is unavailable.', access_not_configured:'Cloudflare Access is not configured.'
+  gateway_paused:'The operator has paused client access.', upstream_unavailable:'The upstream operation is unavailable.', access_not_configured:'Cloudflare Access is not configured.',
+  service_stopping:'The LineBridge service is stopping. Wait until it is running again; nothing was dispatched.',
+  local_profile_only:'This local profile works only for direct loopback clients, not through a tunnel or proxy.',
+  cursor_unsupported:'Cursors apply only to OpenChat reads; personal chats return recent messages only.'
 };
-function remoteError(status,body) {
+// The gateway raises these only before a send is reserved (admission, auth and
+// pause middleware, or hub checks ahead of dispatch), so a 5xx carrying one is a
+// definitive refusal, not an unknown delivery. Everything else stays unknown.
+export const PRE_DISPATCH = new Set(['gateway_paused','service_stopping','access_not_configured']);
+// Unrecognized codes pass through only as short snake_case words, never raw text.
+const plainCode = value => typeof value==='string' && value.length<=64 && /^[a-z]+(?:_[a-z]+)+$/.test(value);
+export function remoteError(status,body) {
   if(body?.error==='delivery_unknown')return unknownDelivery(status);
-  const code = Object.hasOwn(errors,body?.error) ? body.error : 'gateway_error';
+  const code = Object.hasOwn(errors,body?.error) || plainCode(body?.error) ? body.error : 'gateway_error';
   const exitCode = [401,403].includes(status) ? EXIT.denied : status===429 || status>=500 ? EXIT.unavailable : EXIT.remote;
   return new ClientError(code,errors[code] || 'The gateway rejected the request. Check its status and configuration.',exitCode,status);
 }
@@ -58,7 +67,7 @@ export async function gatewayRequest({url,credentials,path,method='GET',body,key
       const diagnostic=preparationDiagnostic(result.message);
       if(diagnostic)throw new ClientError('send_preparation_failed',`Message preparation failed (${diagnostic}). No message was sent. No retry was made.`,EXIT.remote,response.status);
     }
-    if(send && response.status>=500)throw unknownDelivery(response.status);
+    if(send && response.status>=500 && !PRE_DISPATCH.has(result.error))throw unknownDelivery(response.status);
     throw remoteError(response.status,result);
   }
   // A successful HTTP status alone cannot confirm a send. Match the gateway's

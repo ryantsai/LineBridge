@@ -4,29 +4,32 @@ import {join} from 'node:path';
 import {ClientError,EXIT} from './errors.mjs';
 import {runProtectedHelper} from './credentials.mjs';
 
-const refused=()=>new ClientError('codex_metadata_unsupported','Codex file protection could not be safely verified. Custom ACLs, extended attributes or special flags require manual configuration in Codex settings. No automatic configuration change is allowed.',EXIT.remote);
+const refused=()=>new ClientError('codex_metadata_unsupported','Codex configuration protection could not be verified (different owner, explicit or protected ACL entries, extended attributes, special attributes or flags, or an unavailable native inspection helper). Configure the entry manually in Codex settings; no configuration was changed.',EXIT.remote);
+const unsupported=()=>new ClientError('codex_platform_unsupported','Automatic Codex configuration supports Windows and macOS only. On Linux, add the linebridge mcp entry manually in Codex settings; no configuration was changed.',EXIT.remote);
 const signature=value=>createHash('sha256').update(value).digest('hex');
 
 // Input paths and descriptors use a private pipe, never shell interpolation.
 // Refuse custom ACLs/attributes even though ReplaceFile supports many of them;
 // this first integration does not claim native validation of those cases.
+// Owner, DACL and attributes are inspected without -Audit: reading audit entries
+// needs SeSecurityPrivilege, which standard (non-elevated) users never hold.
+// PowerShell turns $null into "" for a [string] argument; pass a real null backup.
 const WINDOWS = `$ErrorActionPreference='Stop'; try {
   $i=ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd())));
-  $acl=Get-Acl -LiteralPath $i.file -Audit;
+  $acl=Get-Acl -LiteralPath $i.file;
   $owner=$acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value;
   $me=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;
   $attrs=[int][System.IO.File]::GetAttributes($i.file);
   if($owner -ne $me -or $acl.AreAccessRulesProtected -or -not $acl.AreAccessRulesCanonical -or @($acl.Access | Where-Object { -not $_.IsInherited }).Count -gt 0 -or ($attrs -band (-bnot 160)) -ne 0) { exit 2 }
   $descriptor=$acl.Sddl;
-  if($acl.AreAuditRulesProtected -or $descriptor -match 'S:') { exit 2 }
   if($i.op -eq 'inspect') { [Console]::Out.Write((@{descriptor=$descriptor;attributes=$attrs} | ConvertTo-Json -Compress)); exit 0 }
   if($descriptor -cne $i.descriptor -or $attrs -ne $i.attributes) { exit 2 }
   if($i.op -eq 'prepare') {
     Set-Acl -LiteralPath $i.temporary -AclObject $acl;
-    if((Get-Acl -LiteralPath $i.temporary -Audit).Sddl -cne $descriptor) { exit 2 }
+    if((Get-Acl -LiteralPath $i.temporary).Sddl -cne $descriptor) { exit 2 }
     exit 0
   }
-  if($i.op -eq 'replace') { [System.IO.File]::Replace($i.temporary,$i.file,$null,$false); exit 0 }
+  if($i.op -eq 'replace') { [System.IO.File]::Replace($i.temporary,$i.file,[NullString]::Value,$false); exit 0 }
   exit 2
 } catch { exit 1 }`;
 
@@ -37,6 +40,8 @@ export function codexFileOps({platform=process.platform,env=process.env,run=runP
   };
   const windows=async input=>helper(join(env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-NonInteractive','-Command',WINDOWS],Buffer.from(JSON.stringify(input)).toString('base64'));
   return {
+    // Checked before any preview, so Linux gets a clear answer rather than an ACL error.
+    supported() { if(!['darwin','win32'].includes(platform))throw unsupported(); },
     async inspect(file) {
       if(platform==='darwin'){
         const listing=await helper('/bin/ls',['-lde@',file]);
@@ -64,7 +69,7 @@ export function codexFileOps({platform=process.platform,env=process.env,run=runP
         const metadata={descriptor:result.descriptor,attributes:result.attributes};
         return {kind:'win32',...metadata,signature:signature(JSON.stringify(metadata))};
       }
-      throw refused();
+      throw unsupported();
     },
     async prepare(file,temporary,metadata) {
       if(platform==='darwin'){
@@ -72,11 +77,11 @@ export function codexFileOps({platform=process.platform,env=process.env,run=runP
         // from an existing file which the inspection proved has no ACL.
         await helper('/bin/chmod',['-N',temporary]);
       }else if(platform==='win32')await windows({op:'prepare',file,temporary,descriptor:metadata.descriptor,attributes:metadata.attributes});
-      else throw refused();
+      else throw unsupported();
     },
     async replace(temporary,file,metadata) {
       if(platform==='darwin')return rename(temporary,file);
-      if(platform!=='win32')throw refused();
+      if(platform!=='win32')throw unsupported();
       try {await windows({op:'replace',file,temporary,descriptor:metadata.descriptor,attributes:metadata.attributes});}
       catch {
         // ReplaceFile can fail after moving a file. Retain the protected

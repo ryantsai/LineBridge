@@ -1,5 +1,5 @@
 // Content-free diagnostics for one OpenChat page. These explicit mappings are
-// from the bundled LineJS 3.4.2 SquareEventType/SquareEventStatus enums.
+// from the bundled LineJS SquareEventType/SquareEventStatus enums (3.4.2 through 3.6.13).
 // Never copy upstream strings, payloads, identifiers, or cursor values to output.
 const eventTypes=Object.freeze({
   RECEIVE_MESSAGE:0,SEND_MESSAGE:1,NOTIFIED_JOIN_SQUARE_CHAT:2,

@@ -134,6 +134,22 @@ test('discovery on another page is applied when returning to the existing accoun
   assertReaderUnchanged(f);
 });
 
+test('manual and wizard discovery update the sidebar without clearing the reader, draft or intent',async()=>{
+  // Both handlers used to rebuild the whole account pane, replacing an open
+  // conversation (and its unsent draft) with a loading skeleton.
+  for(const [start,end] of [["$('#discover-chats').addEventListener","$('#chat-filter').addEventListener"],['  discover:async id=>','  enable:async']])assert.doesNotMatch(section(start,end),/renderAccountPane\(\)/,start);
+  const f=fixture();
+  f.context.showDiscoveredChats(f.account.id,f.next);
+  assert.match(f.node('#chat-list').innerHTML,/New room/);
+  assert.deepEqual(f.node('#chat-filter').options.map(option=>option.textContent),['全部 (2)','群組 (1)','一對一 (0)','OpenChat (1)']);
+  assert.equal(f.context.chatListRefreshPending,false);assertReaderUnchanged(f);
+  // A result for an account that is no longer selected changes nothing.
+  f.context.showDiscoveredChats('another-account',[]);assert.equal(f.context.chats,f.next);
+  // While a read or send is running the update waits, then flushes as before.
+  f.context.reading=true;f.context.showDiscoveredChats(f.account.id,[...f.next]);assert.equal(f.context.chatListRefreshPending,true);
+  f.context.reading=false;f.context.flushDiscoveredChats();assert.equal(f.context.chatListRefreshPending,false);assertReaderUnchanged(f);
+});
+
 test('AI monitoring filter defaults to monitored rooms and combines with type and normalized search',()=>{
   const f=fixture();
   f.context.chats=[...f.next,{id:'excluded',name:'Other room',kind:'group',enabled:0}];

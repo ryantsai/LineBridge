@@ -40,10 +40,7 @@ export class ChatAccess {
     if(this.setup.busy.has(id))fail(409,'setup_busy','Local AI setup is changing. Wait, then review the chat again.');
   }
   // Selecting a chat opens a shared gate, so another client must not gain it too.
-  conflicts(id,chatId,tokenId){
-    if(this.authentication()==='local'&&(this.hub.localAccess(id).read||this.hub.localAccess(id).send))fail(409,'local_access_conflict','Token-free local access would also gain this chat. Use token authentication before adding it to the managed profile.');
-    if(this.store.tokens().some(t=>t.id!==tokenId&&active(t)&&t.grants.some(g=>g.accountId===id&&(g.read||g.send)&&(!g.chatIds||g.chatIds.includes(chatId)))))fail(409,'manual_grant_conflict','Another client would also gain access to this chat. Under AI access, edit that token’s scope to selected chats, then try again. No grants were changed.');
-  }
+  conflicts(id,chatId,tokenId){const conflict=this.hub.designationConflict(id,chatId,tokenId,this.authentication()==='local');if(conflict)fail(409,conflict.code,conflict.message);}
   // Increasing access needs bounded proof that the protected profile still holds
   // this bearer. Reducing access never waits on a locked or expired profile.
   async prove(record){
@@ -114,5 +111,5 @@ export class ChatAccess {
   }
   // Persisted selection is enforced by authorization immediately and survives
   // restart. Upstream receiver updates cannot delay or undo a saved revocation.
-  refreshReceiver(id){void Promise.resolve().then(()=>this.hub.updateMonitor(id)).catch(()=>{const runtime=this.hub.runtime.get(id);if(runtime)runtime.monitorStreams={worker:{status:'retrying'}};});}
+  refreshReceiver(id){this.hub.refreshReceiver(id);}
 }

@@ -13,7 +13,7 @@ ON requires an active, matching protected profile. Missing, revoked, expired, or
 locked setup produces an actionable error and opens the setup wizard, never
 automatic enrollment or replacement credentials. If enabling a previously
 disabled chat would also grant it to a manual/remote token or token-free local
-client, the toggle stops; review those clients' scopes under **AI 存取** first.
+client, the toggle stops; review those clients' scopes under **AI 存取** first. The same check applies when the setup wizard first enables Local AI setup and when automatic monitoring adds a newly discovered chat; such chats are skipped and named in the discovery warning.
 OFF remains available with missing or locked credentials. Existing manual-only
 configurations must explicitly enable managed Local AI setup before using ON in
 this dashboard flow.

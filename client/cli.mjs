@@ -8,7 +8,6 @@ import {VERSION} from '../server/version.mjs';
 import {discoverLocal} from './discovery.mjs';
 import {writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {validateFlex} from '../server/flex.mjs';
 import {imageResult,audioResult} from '../server/media.mjs';
 import {validateTimeRange} from '../public/search-time.js';
 
@@ -17,20 +16,23 @@ const common = ['profile','url','timeout-ms','credential-stdin'];
 const commandOptions = {
   discover:['data-dir'],
   version:[],
-  accounts:[], chats:['account'], read:['account','chat','limit','cursor'], refresh:['account','chat','limit'], events:['account','after','limit'],
+  accounts:[], chats:['account','name','kind'], read:['account','chat','limit','cursor'], refresh:['account','chat','limit'], events:['account','after','limit'],
   search:['query','query-file','query-stdin','account','chat','mode','before','limit','start-time','end-time'],
   send:['account','chat','key','text','text-file','stdin','acknowledge-oa-transport'],
   'send-flex':['account','chat','key','payload','payload-file','stdin'],
   media:['account','chat','message','output'],
   auth:['token-stdin']
 };
+// Same normalization as the gateway's chat-name filter (NFKC, case- and space-insensitive).
+const nameKey=text=>String(text??'').normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
 const booleans = new Set(['help','credential-stdin','token-stdin','query-stdin','stdin','acknowledge-oa-transport']);
-export const HELP = `LineBridge ${VERSION} data client (Node.js 24+, Windows/macOS)
+const FLEX_ISSUES = {invalid_type:'missing or wrong type',invalid_value:'unsupported value',too_big:'too long or too many items',too_small:'empty or too short',unrecognized_keys:'unsupported field',invalid_union:'unsupported type',custom:'must be an https URL'};
+export const HELP = `LineBridge ${VERSION} data client (Node.js 24+, Windows/macOS/Linux)
 
   linebridge discover [--data-dir DIR] [--timeout-ms 7000]
   linebridge version [--profile NAME | --url GATEWAY]
   linebridge accounts
-  linebridge chats --account ACCOUNT
+  linebridge chats --account ACCOUNT [--name TEXT] [--kind direct|group|openchat]
   linebridge read --account ACCOUNT --chat CHAT [--limit 30] [--cursor CURSOR]
   linebridge refresh --account ACCOUNT --chat CHAT [--limit 30]
   linebridge events --account ACCOUNT [--after 0] [--limit 100]
@@ -82,7 +84,11 @@ function parse(argv) {
   const options=Object.fromEntries([...allowed].map(name=>[name,{type:booleans.has(name)?'boolean':'string'}]));
   let parsed;
   try { parsed=parseArgs({args:argv.slice(1),options,allowPositionals:command==='auth',tokens:true}); }
-  catch { usage('Invalid command options. See linebridge COMMAND --help. Credentials are accepted only through environment variables or stdin.'); }
+  catch {
+    // parseArgs rejects a separate value starting with "-" as ambiguous. Name the option, never the value.
+    const args=argv.slice(1),name=args.find((arg,i)=>/^--[a-z-]+$/.test(arg)&&options[arg.slice(2)]?.type==='string'&&args[i+1]?.startsWith('-'))?.slice(2);
+    usage(name?`The --${name} value is missing or starts with "-". Use --${name}=VALUE; pass free text with --text-file, --query-file, --payload-file or --stdin.`:'Invalid command options. See linebridge COMMAND --help. Credentials are accepted only through environment variables or stdin.');
+  }
   const seen=new Set();
   for(const token of parsed.tokens)if(token.kind==='option'){if(seen.has(token.name))usage('Do not repeat command options.');seen.add(token.name);}
   const action=parsed.positionals[0];
@@ -172,7 +178,14 @@ async function execute(argv,context) {
   let request;
   if(command==='version')request={path:'/api/v1/version'};
   if(command==='accounts')request={path:'/api/v1/accounts'};
-  if(command==='chats')request={path:`${base}/chats`};
+  if(command==='chats'){
+    // Name/kind filters keep large chat lists small; the gateway filters, and the CLI
+    // re-applies the same match so an older gateway that ignores them cannot mislead.
+    const params=new URLSearchParams();
+    if(values.name!==undefined){const name=values.name.trim();if(!name||name.length>150||/[\x00-\x1f\x7f]/.test(name))usage('Use --name with 1-150 characters of a chat name.');params.set('query',name);}
+    if(values.kind!==undefined){if(!['direct','group','openchat'].includes(values.kind))usage('Use --kind direct, group or openchat.');params.set('kind',values.kind);}
+    request={path:`${base}/chats${params.size?`?${params}`:''}`,filter:params.size?{name:params.has('query')?nameKey(params.get('query')):null,kind:params.get('kind')}:null};
+  }
   if(command==='events')request={path:`${base}/events?${new URLSearchParams({after:String(integer(values.after,0,0,Number.MAX_SAFE_INTEGER,'after')),limit:String(limit)})}`};
   if(command==='read'||command==='refresh') {
     const params=new URLSearchParams({limit:String(limit)});
@@ -197,7 +210,13 @@ async function execute(argv,context) {
   if(command==='send-flex'){
     if(typeof values.key!=='string'||!/^[A-Za-z0-9._:-]{8,128}$/.test(values.key))usage('Supply a valid explicit --key.');
     const input=await inputText(values,['payload','payload-file','stdin'],context,30000);
-    let payload;try{payload=validateFlex(JSON.parse(input));}catch{usage('Invalid Flex JSON: use the documented typed subset and acknowledgeTransportSecurity:true.');}
+    // Loaded only here: the Flex schema pulls in zod, about half of the CLI's startup.
+    const {flexInput,validateFlex}=await import('../server/flex.mjs');
+    let json,payload;try{json=JSON.parse(input);}catch{usage('Invalid Flex JSON: the payload does not parse.');}
+    // Name the first failing schema path (keys and indexes only, never values).
+    const issue=flexInput.safeParse(json).error?.issues[0];
+    if(issue)usage(`Invalid Flex payload at ${issue.path.reduce((at,key)=>typeof key==='number'?`${at}[${key}]`:at?`${at}.${String(key)}`:String(key),'')||'the top level'}: ${FLEX_ISSUES[issue.code]??'unsupported value'}. Use the documented typed subset and acknowledgeTransportSecurity:true.`);
+    try{payload=validateFlex(json);}catch{usage('Invalid Flex payload: 30 KB maximum.');}
     request={path:`${base}/chats/${encodeURIComponent(chat)}/flex`,method:'POST',body:payload,key:values.key,send:true};
   }
   if(command==='media'){
@@ -206,7 +225,9 @@ async function execute(argv,context) {
     request={path:`${base}/chats/${encodeURIComponent(chat)}/messages/${encodeURIComponent(values.message)}/media`};
   }
   const selected=await credentials(values,context);
-  const result=await gatewayRequest({...request,url:selected.url,credentials:selected,timeoutMs:context.timeoutMs,fetchImpl:context.fetchImpl});
+  const {filter,...call}=request??{};
+  const result=await gatewayRequest({...call,url:selected.url,credentials:selected,timeoutMs:context.timeoutMs,fetchImpl:context.fetchImpl});
+  if(filter&&Array.isArray(result))return result.filter(c=>(!filter.kind||c?.kind===filter.kind)&&(!filter.name||nameKey(c?.name).includes(filter.name)));
   if(command==='media'){
     // Validate the kind the gateway declared; older gateways only return images.
     const audio=result.kind==='audio';

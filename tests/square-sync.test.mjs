@@ -66,20 +66,24 @@ test('fresh baseline and restart discard historical messages until the durable e
   assert.deepEqual(f.durable.get('monitor.square:a'),{syncToken:'restart-ready',ready:true});
 });
 
-test('failed capture replays the room cursor; partial captures dedupe and feed never advances early',async t=>{
+test('failed capture replays only that room cursor; partial captures dedupe while the feed advances',async t=>{
   const archived=new Set();let fail=true;
   const f=fixture(t,{ids:['a'],feed:(_o,n)=>({events:[notice('a')],syncToken:`feed-${n}`}),room:options=>({events:options.syncToken==='a-old'?[message('a','one'),message('a','two')]:[],syncToken:options.syncToken==='a-old'?'messages':'empty'}),capture:(_id,m)=>{if(m.id==='two'&&fail){fail=false;throw new Error('SYNTHETIC_PRIVATE_BODY');}archived.add(m.id);}});
-  await flush();assert.equal(f.durable.has(SQUARE_ACCOUNT_KEY),false);assert.equal(f.durable.get('monitor.square:a').syncToken,'a-old');assert.equal(f.monitor.pollStates.get('a').lastFailure.kind,'capture');assert.equal(f.monitor.pollStates.get('a').lastSuccessAt,null);
+  await flush();assert.equal(f.durable.get(SQUARE_ACCOUNT_KEY).syncToken,'feed-1','a room failure does not hold the account feed');assert.equal(f.durable.get('monitor.square:a').syncToken,'a-old');
+  assert.equal(f.monitor.pollStates.get('a').status,'retrying');assert.equal(f.monitor.pollStates.get('a').lastFailure.kind,'capture');assert.equal(f.monitor.pollStates.get('a').lastSuccessAt,null);
   await tick(t,2000);await tick(t,250);
-  assert.deepEqual([...archived],['one','two']);assert.deepEqual(f.hydrates.slice(0,2).map(o=>o.syncToken),['a-old','a-old']);assert.equal(f.durable.get(SQUARE_ACCOUNT_KEY).syncToken,'feed-1');assert.equal(f.monitor.pollStates.get('a').error,undefined);assert.ok(!JSON.stringify(f.states).includes('SYNTHETIC_PRIVATE_BODY'));
+  assert.deepEqual([...archived],['one','two']);assert.deepEqual(f.hydrates.slice(0,2).map(o=>o.syncToken),['a-old','a-old']);assert.equal(f.durable.get(SQUARE_ACCOUNT_KEY).syncToken,'feed-2');assert.equal(f.monitor.pollStates.get('a').error,undefined);assert.ok(!JSON.stringify(f.states).includes('SYNTHETIC_PRIVATE_BODY'));
 });
 
 test('room and account checkpoint failures retain retry evidence and recover from durable cursors',async t=>{
   let roomFail=true,accountFail=true;
-  const f=fixture(t,{ids:['a'],write:(key)=>{if(key==='monitor.square:a'&&roomFail){roomFail=false;throw Error('private');}if(key===SQUARE_ACCOUNT_KEY&&accountFail){accountFail=false;throw Error('private');}}});
-  await flush();assert.equal(f.monitor.pollStates.get('a').lastFailure.stage,'checkpoint');assert.equal(f.monitor.pollStates.get('a').lastSuccessAt,null);assert.equal(f.durable.get('monitor.square:a').syncToken,'a-old');
-  await tick(t,2000);assert.equal(f.monitor.pollStates.get('a').status,'retrying');assert.equal(f.durable.has(SQUARE_ACCOUNT_KEY),false);
-  const count=f.hydrates.length;await tick(t,4000);assert.equal(f.hydrates.length,count);assert.equal(f.durable.get(SQUARE_ACCOUNT_KEY).syncToken,'feed-1');assert.equal(f.monitor.pollStates.get('a').status,'running');assert.equal(f.monitor.pollStates.get('a').error,undefined);
+  const f=fixture(t,{ids:['a'],write:(key,value)=>{if(key==='monitor.square:a'&&roomFail){roomFail=false;throw Error('private');}if(key===SQUARE_ACCOUNT_KEY&&value.syncToken==='feed-4'&&accountFail){accountFail=false;throw Error('private');}}});
+  await flush();assert.equal(f.monitor.pollStates.get('a').lastFailure.stage,'checkpoint');assert.equal(f.monitor.pollStates.get('a').status,'retrying');assert.equal(f.monitor.pollStates.get('a').lastSuccessAt,null);
+  assert.equal(f.durable.get('monitor.square:a').syncToken,'a-old');assert.equal(f.durable.get(SQUARE_ACCOUNT_KEY).syncToken,'feed-1');
+  const waiting=f.hydrates.length;await tick(t,1000);assert.equal(f.hydrates.length,waiting,'the room waits out its own backoff');assert.equal(f.monitor.pollStates.get('a').status,'retrying');
+  await tick(t,1000);assert.notEqual(f.durable.get('monitor.square:a').syncToken,'a-old');assert.equal(f.monitor.pollStates.get('a').status,'running');assert.equal(f.monitor.pollStates.get('a').error,undefined);
+  await tick(t,1000);assert.equal(f.monitor.pollStates.get('a').status,'retrying');assert.equal(f.monitor.pollStates.get('a').lastFailure.stage,'checkpoint');assert.equal(f.durable.get(SQUARE_ACCOUNT_KEY).syncToken,'feed-3');
+  const count=f.hydrates.length;await tick(t,2000);assert.equal(f.hydrates.length,count);assert.equal(f.durable.get(SQUARE_ACCOUNT_KEY).syncToken,'feed-4');assert.equal(f.monitor.pollStates.get('a').status,'running');assert.equal(f.monitor.pollStates.get('a').error,undefined);
 });
 
 test('account empty page counts as success only after durable ACK, and an actual failure stays visible',async t=>{
@@ -183,4 +187,61 @@ test('real 429 Retry-After pauses the whole Square feed; interval and selection 
   const states=[],m=new LiveMonitor(driver,(_event,s)=>states.push(s),()=>assert.fail('429 is not an empty success'),{refreshIntervalMs:1000,random:()=>0});t.after(async()=>{m.stop();await m.done();});m.update([chat('a')]);await flush();
   assert.equal(calls,1);assert.equal(states.at(-1).lastFailure.kind,'rate_limit');assert.equal(states.at(-1).lastFailure.retryAfterMs,120000);assert.equal(states.at(-1).lastSuccessAt,null);assert.ok(states.at(-1).nextRetryAt);
   m.setRefreshInterval(3);m.update([chat('b')]);await tick(t,119999);assert.equal(calls,1);await tick(t,1);assert.equal(calls,2);
+});
+
+test('a room that keeps failing retries alone with bounded backoff while healthy rooms and the feed keep flowing',async t=>{
+  const attempts=[];let aCalls=0,broken=true;
+  const f=fixture(t,{ids:['a','b'],feed:(_o,n)=>({events:n>1?[notice('a'),notice('b')]:[],syncToken:`feed-${n}`}),room:options=>{
+    if(options.squareChatMid==='b'){
+      attempts.push(Date.now());if(broken)throw Object.assign(new Error('SYNTHETIC_PRIVATE_FORBIDDEN'),{name:'RequestError',data:{errorCode:'FORBIDDEN'}});
+      return options.syncToken==='b-recovered'?{events:[],syncToken:'b-recovered'}:{events:[message('b','b-recovered')],syncToken:'b-recovered'};
+    }
+    return {events:++aCalls===2?[message('a','a-live')]:[],syncToken:`a-${aCalls}`};
+  }});
+  await flush();
+  assert.equal(f.durable.get(SQUARE_ACCOUNT_KEY).syncToken,'feed-1','a room failure does not hold the account feed');
+  assert.deepEqual(f.durable.get('monitor.square:b'),{syncToken:'b-old',ready:true},'the failed room keeps its durable cursor');
+  assert.equal(f.monitor.pollStates.get('b').status,'retrying');assert.equal(f.monitor.pollStates.get('b').lastFailure.kind,'protocol');assert.equal(f.monitor.pollStates.get('a').status,'running');
+  await tick(t,1000);await tick(t,250);assert.deepEqual(f.captured.map(([id,m])=>[id,m.id]),[['a','a-live']]);
+  for(let i=0;i<60;i++)await tick(t,1000);
+  const gaps=attempts.slice(1).map((at,i)=>at-attempts[i]);
+  assert.ok(f.feeds.length>=50,`the account feed keeps its interval: ${f.feeds.length}`);
+  assert.ok(attempts.length>=4&&attempts.length<=8,`bounded room retries: ${attempts.length}`);
+  assert.ok(gaps.every((gap,i)=>gap>=2000&&gap<=31000&&(i===0||gap>=gaps[i-1])),`per-room backoff grows and stays bounded: ${gaps}`);
+  assert.equal(f.monitor.pollStates.get('a').status,'running');assert.equal(f.monitor.pollStates.get('b').status,'retrying');assert.ok(f.monitor.pollStates.get('b').nextRetryAt);
+  assert.ok(!JSON.stringify(f.states).includes('SYNTHETIC_PRIVATE_FORBIDDEN'));
+  broken=false;for(let i=0;i<31;i++)await tick(t,1000);
+  assert.deepEqual(f.captured.filter(([id])=>id==='b').map(([,m])=>m.id),['b-recovered'],'the room replays from its own durable cursor');
+  assert.deepEqual(f.durable.get('monitor.square:b'),{syncToken:'b-recovered',ready:true});assert.equal(f.monitor.pollStates.get('b').status,'running');assert.equal(f.monitor.pollStates.get('b').error,undefined);
+});
+
+test('a room whose nonempty page keeps its token is isolated instead of holding the feed',async t=>{
+  let aCalls=0,bCalls=0;
+  const f=fixture(t,{ids:['a','b'],feed:(_o,n)=>({events:n>1?[notice('a'),notice('b')]:[],syncToken:`feed-${n}`}),room:options=>{
+    if(options.squareChatMid==='b'){bCalls++;return {events:[message('b','b-sticky')],syncToken:'b-old'};}
+    return {events:++aCalls===2?[message('a','a-live')]:[],syncToken:`a-${aCalls}`};
+  }});
+  await flush();
+  assert.equal(f.durable.get(SQUARE_ACCOUNT_KEY).syncToken,'feed-1');assert.equal(f.monitor.pollStates.get('b').status,'retrying');assert.equal(f.monitor.pollStates.get('a').status,'running');
+  await tick(t,1000);await tick(t,250);assert.ok(f.captured.some(([id,m])=>id==='a'&&m.id==='a-live'));
+  for(let i=0;i<30;i++)await tick(t,1000);
+  assert.ok(f.feeds.length>=25,`the account feed keeps its interval: ${f.feeds.length}`);assert.ok(bCalls<=6,`a stalled room backs off instead of polling every feed cycle: ${bCalls}`);
+  assert.deepEqual(f.durable.get('monitor.square:b'),{syncToken:'b-old',ready:true});assert.equal(f.monitor.pollStates.get('a').status,'running');
+});
+
+test('removing a room resets its stored cursor, so a first selection after restart starts from a fresh baseline',async t=>{
+  const f=fixture(t,{ids:['a','b']});await flush();
+  f.monitor.update([chat('a')]);await flush();
+  assert.deepEqual(f.durable.get('monitor.square:b'),{ready:false},'removal never leaves a resumable cursor behind');
+  f.monitor.stop();await f.monitor.done();
+  // Re-selected while disconnected: the restarted receiver's first selection includes b again.
+  const tokens=[],captured=[];f.driver.client.square.fetchSquareChatEvents=async options=>{
+    if(options.squareChatMid!=='b')return {events:[],syncToken:`${options.squareChatMid}-tail`};
+    tokens.push(options.syncToken??null);
+    return !options.syncToken?{events:[message('b','history')],syncToken:'b-boundary'}:options.syncToken==='b-boundary'?{events:[],syncToken:'b-ready'}:{events:[message('b','excluded-period')],syncToken:'b-replayed'};
+  };
+  const restarted=new LiveMonitor(f.driver,()=>{},async(id,m)=>captured.push([id,m.id]),{refreshIntervalMs:1000,random:()=>0,pollJitter:()=>0.5});
+  t.after(async()=>{restarted.stop();await restarted.done();});
+  restarted.update([chat('a'),chat('b')]);await flush();await tick(t,250);
+  assert.deepEqual(tokens,[null,'b-boundary']);assert.deepEqual(captured,[]);assert.deepEqual(f.durable.get('monitor.square:b'),{syncToken:'b-ready',ready:true});
 });

@@ -10,6 +10,9 @@ import {createServer as createHttpServer} from 'node:http';
 import {once} from 'node:events';
 import {Store} from '../server/store.mjs';
 import {Vault} from '../server/vault.mjs';
+import {startService} from '../server/main.mjs';
+import {HubError} from '../server/errors.mjs';
+import {writeRecord,maintenance,tryLease} from '../server/maintenance.mjs';
 const exec=promisify(execFile),cli=resolve('bin/linebridge.mjs'),wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function ports(){for(let i=0;i<30;i++){const p=15000+Math.floor(Math.random()*30000),servers=[];try{for(const port of [p,p+1,p+2]){const s=createServer();servers.push(s);await new Promise((r,j)=>{s.once('error',j);s.listen(port,'127.0.0.1',r);});}return {adminPort:p,gatewayPort:p+1};}catch{}finally{for(const s of servers)s.close();}}throw new Error('No free ports');}
 async function run(data,...args){return exec(process.execPath,[cli,...args,'--data-dir',data],{windowsHide:true,timeout:15000});}
@@ -67,4 +70,21 @@ test('status uses the lightweight probe and still recognizes older services that
       assert.deepEqual(paths,legacy?['/','/admin/status','/admin/state']:['/','/admin/status'],'The full dashboard state is read only from older services');
     }finally{server.closeAllConnections();server.close();}
   }
+});
+
+test('an unconfirmed worker drain still stops the connector and releases listeners, store, metadata, lock and signal handlers',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'linebridge-service-test-')),p=await ports(),signals=['SIGINT','SIGTERM'].map(name=>process.listenerCount(name));let connector;
+  t.after(async()=>{if(connector?.exitCode===null&&connector.signalCode===null)connector.kill();const path=resolve(directory),base=resolve(tmpdir())+sep;if(!path.startsWith(base)||!path.slice(base.length).startsWith('linebridge-service-test-'))throw new Error('Unsafe cleanup');await rm(path,{recursive:true,force:true});});
+  const service=await startService({dataDir:directory,adminPort:p.adminPort,gatewayPort:p.gatewayPort,requireToken:false,defaultProvider:'local'}),data=service.dataDir;
+  // A running connector keeps the process alive unless shutdown still closes it.
+  connector=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{windowsHide:true,stdio:['ignore','ignore','pipe']});service.tunnels.child=connector;
+  const exited=new Promise(resolve=>connector.once('exit',()=>resolve(true)));
+  await writeRecord(data,'maintenance.json',{version:1,id:'synthetic-maintenance',dataDir:data,service:{runtime:'node',instance:service.instance,pid:process.pid,adminPort:p.adminPort,gatewayPort:p.gatewayPort,dataDir:data},serviceDrained:false});
+  service.hub.worker.drain=async()=>{throw new HubError(503,'worker_drain_failed','The LINE worker did not confirm a complete drain.');};
+  await assert.rejects(service.shutdown(),{code:'worker_drain_failed'});
+  assert.equal(await Promise.race([exited,wait(5000).then(()=>false)]),true,'the connector is stopped');
+  assert.deepEqual(['SIGINT','SIGTERM'].map(name=>process.listenerCount(name)),signals,'signal handlers are removed');
+  await assert.rejects(readFile(join(data,'service.json')),{code:'ENOENT'});await assert.rejects(readFile(join(data,'server.pid')),{code:'ENOENT'});
+  const lease=tryLease(data,'service');assert.ok(lease,'the data lock is released');lease.close();
+  assert.equal((await maintenance(data)).serviceDrained,false,'an unconfirmed drain is never reported as graceful');
 });

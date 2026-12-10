@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {readFile,readdir} from 'node:fs/promises';
 import {randomBytes,generateKeyPairSync} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {InternalError} from '@evex/linejs/base';
@@ -19,17 +19,22 @@ function fixture(t){
   const driver=new LineDriver(account,storage,{fault:()=>{}},{fetch:async()=>assert.fail('No live transport permitted')});
   t.after(()=>{driver.stop();store.close();});return {store,storage,driver,client:driver.client};
 }
-test('official JSR LineJS is pinned with registry integrity and bundled signal forwarding',async()=>{
+test('official npm LineJS is pinned with registry integrity, patched Thrift and bundled signal forwarding',async()=>{
   const pkg=JSON.parse(await readFile(new URL('../package.json',import.meta.url))),lock=JSON.parse(await readFile(new URL('../package-lock.json',import.meta.url)));
-  assert.equal(pkg.dependencies['@evex/linejs'],'npm:@jsr/evex__linejs@3.4.2');assert.equal(pkg.dependencies.lineclientbot,undefined);
+  assert.equal(pkg.dependencies['@evex/linejs'],'npm:@evex-dev/linejs@3.6.13');assert.equal(pkg.dependencies.lineclientbot,undefined);
   assert.equal(pkg.dependencies['@jsr/evex__linejs'],undefined,'Do not install the obsolete package suggested by npm audit fix --force');
   assert.equal(lock.packages['node_modules/@jsr/evex__linejs'],undefined);
-  const sdkRequire=createRequire(import.meta.resolve('@evex/linejs/thrift'));
-  assert.equal(sdkRequire('thrift/package.json').version,'0.23.0','The SDK must resolve the patched Thrift runtime');
-  assert.equal(lock.packages['node_modules/@evex/linejs'].version,'3.4.2');assert.equal(lock.packages['node_modules/@evex/linejs'].resolved,'https://npm.jsr.io/~/11/@jsr/evex__linejs/3.4.2.tgz');
-  assert.equal(lock.packages['node_modules/@evex/linejs'].integrity,'sha512-nq7q2DKMdOUn1bK5I2sdTb0waaD0JkK/8Zi18T8iQA+nsHLJSlXuTYpvQcfrY2EFPu5IJ5HEUaiJfOkVIzTWIg==');
+  // The npm build needs no JSR registry configuration, so nothing may resolve from it.
+  assert.deepEqual(Object.entries(lock.packages).filter(([,p])=>String(p.resolved??'').includes('npm.jsr.io')).map(([name])=>name),[]);
+  // Thrift 0.23.0 and later fix GHSA-r67j-r569-jrwp and GHSA-526f-jxpj-jmg2.
+  const sdkRequire=createRequire(import.meta.resolve('@evex/linejs/thrift')),[major,minor]=sdkRequire('thrift/package.json').version.split('.').map(Number);
+  assert.ok(major>0||minor>=23,'The SDK must resolve a patched Thrift runtime');
+  const sdk=lock.packages['node_modules/@evex/linejs'];
+  assert.equal(sdk.version,'3.6.13');assert.equal(sdk.resolved,'https://registry.npmjs.org/@evex-dev/linejs/-/linejs-3.6.13.tgz');
+  assert.equal(sdk.integrity,'sha512-ZRyR3hjOhgVtJvKU2DzG4ICjWI3xJmTUoL6fDvPYmFFxiC3b+kLHCnhvYP4QTdhgcvZBf+Soigqw8M3T7a6Fig==');
   // Behavior is separately exercised with real SDK encrypted timeout/body tests.
-  const legy=await readFile(new URL('../node_modules/@evex/linejs/base/request/legy.js',import.meta.url),'utf8');assert.match(legy,/signal: request\.signal/);
+  const dist=new URL('../node_modules/@evex/linejs/dist/',import.meta.url),chunks=await Promise.all((await readdir(dist)).filter(name=>name.endsWith('.mjs')).map(name=>readFile(new URL(name,dist),'utf8')));
+  assert.ok(chunks.some(code=>/signal: request\.signal/.test(code)),'Encrypted LEGY requests must forward the caller signal');
 });
 test('patched Thrift preserves LineJS binary and compact wire formats and 64-bit cursors',()=>{
   const thrift=new Thrift(),value=[[12,0,[[10,1,9007199254740999n],[11,2,'測試 LINE'],[15,3,[8,[1,-2,3]]],[2,4,true]]]];
@@ -85,4 +90,54 @@ test('Talk fast-empty responses back off to five seconds; a held response or ope
   await tick(1000);for(const delay of [250,1000,2000,4000,5000,250])await tick(delay);
   assert.equal(polls,7);assert.deepEqual(attempts.slice(1).map((at,i)=>at-attempts[i]),[250,1000,2000,4000,5000,250]);
   await tick(1200);releaseHeld();await tick(0);await tick(249);assert.equal(polls,7);await tick(1);assert.equal(polls,8);
+});
+// LineJS 3.6 moved decryption into ES private methods. Every other test stubs
+// decryption, so this one round-trips real SDK ciphertext through the
+// request-local existing-key view used by reads, monitoring and media.
+test('real Letter Sealing text decrypts through the existing-key view without key registration',async t=>{
+  const {storage,driver,client}=fixture(t),own=keyPair(5),peer=keyPair(9);
+  client.profile={mid:self,displayName:'Synthetic'};
+  await storage.set(`e2eeKeys:${self}`,JSON.stringify(own));await storage.set('e2eeKeys:5',JSON.stringify(own));
+  client.talk.negotiateE2EEPublicKey=async({mid})=>{assert.equal(mid,friend);return {specVersion:2,publicKey:{keyId:9,keyData:Buffer.from(peer.pubKey,'base64')}};};
+  client.e2ee.registerE2EEKeyPair=client.e2ee.tryRegisterE2EEGroupKey=()=>assert.fail('Reads must not register keys');
+  const chunks=await client.e2ee.encryptE2EEMessage(friend,'封印 synthetic text','NONE');
+  const message=await driver.decryptMessage({id:'1',from:self,to:friend,toType:0,contentType:0,contentMetadata:{e2eeVersion:'2',contentType:'0',e2eeMark:'2'},chunks});
+  assert.equal(message.text,'封印 synthetic text');
+});
+// Seal as another account with the real SDK, then restore this account's view.
+async function sealFrom(client,storage,{mid,key},recipient,data,contentType){
+  const profile=client.profile,negotiate=client.talk.negotiateE2EEPublicKey;
+  client.profile={mid};await storage.set(`e2eeKeys:${mid}`,JSON.stringify(key));
+  client.talk.negotiateE2EEPublicKey=async()=>({specVersion:2,publicKey:{keyId:recipient.keyId,keyData:Buffer.from(recipient.pubKey,'base64')}});
+  try{return await client.e2ee.encryptE2EEMessage(self,data,contentType);}
+  finally{client.profile=profile;client.talk.negotiateE2EEPublicKey=negotiate;await storage.delete(`e2eeKeys:${mid}`);}
+}
+function receiver(t,{storage,client},own,peer){
+  client.profile={mid:self,displayName:'Synthetic'};
+  client.talk.negotiateE2EEPublicKey=async({mid})=>{assert.equal(mid,friend);return {specVersion:2,publicKey:{keyId:peer.keyId,keyData:Buffer.from(peer.pubKey,'base64')}};};
+  client.e2ee.registerE2EEKeyPair=client.e2ee.tryRegisterE2EEGroupKey=()=>assert.fail('Reads must not register keys');
+  return Promise.all([storage.set(`e2eeKeys:${self}`,JSON.stringify(own)),storage.set(`e2eeKeys:${own.keyId}`,JSON.stringify(own))]);
+}
+test('real incoming Letter Sealing text and group text decrypt through the existing-key view',async t=>{
+  const f=fixture(t),own=keyPair(5),peer=keyPair(9);await receiver(t,f,own,peer);
+  const chunks=await sealFrom(f.client,f.storage,{mid:friend,key:peer},own,'incoming 受信 text','NONE');
+  assert.equal((await f.driver.decryptMessage({id:'2',from:friend,to:self,toType:0,contentType:0,contentMetadata:{e2eeVersion:'2'},chunks})).text,'incoming 受信 text');
+  // A member's group message under an existing cached group key generation.
+  const groupKey={keyId:77,privKey:randomBytes(32).toString('base64')};await f.storage.set(`e2eeGroupKeys:${group}:77`,JSON.stringify(groupKey));
+  const e2ee=f.client.e2ee,secret=e2ee.generateGroupSharedSecret(Buffer.from(groupKey.privKey,'base64'),Buffer.from(peer.pubKey,'base64'));
+  const sealed=e2ee.encryptE2EETextMessage(peer.keyId,77,Buffer.from(secret),2,'group グループ text',group,friend);
+  assert.equal((await f.driver.decryptMessage({id:'3',from:friend,to:group,toType:2,contentType:0,contentMetadata:{e2eeVersion:'2'},chunks:sealed})).text,'group グループ text');
+});
+test('real personal E2EE image metadata decrypts through the media view and stays authenticated',async t=>{
+  const f=fixture(t),own=keyPair(5),peer=keyPair(9);await receiver(t,f,own,peer);
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1cAAAAASUVORK5CYII=','base64');
+  const {keyMaterial,encryptedData}=await f.client.e2ee.encryptByKeyMaterial(png,Buffer.alloc(32,3));
+  const chunks=await sealFrom(f.client,f.storage,{mid:friend,key:peer},own,{keyMaterial,fileName:'synthetic.png'},'IMAGE');
+  const raw={id:'790',from:friend,to:self,toType:0,contentType:'IMAGE',chunks,contentMetadata:{e2eeVersion:'2',OID:'object-790',SID:'emi'}};
+  f.client.authToken='synthetic';f.client.thrift.rename_thrift=(_,item)=>item;f.client.request.request=async()=>[raw];f.client.request.getHeader=()=>({'x-line-access':'synthetic'});
+  f.client.e2ee.decryptByKeyMaterial=()=>assert.fail('Unauthenticated SDK decrypt helper must not be used');
+  const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original;});
+  globalThis.fetch=async request=>{assert.equal(new Request(request).url,'https://obs.line-apps.com/r/talk/emi/object-790');return new Response(encryptedData);};
+  const result=await f.driver.media({id:friend,kind:'direct'},{id:'790',media:{kind:'image',encrypted:true}});
+  assert.equal(result.data,png.toString('base64'));
 });

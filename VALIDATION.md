@@ -1,3 +1,56 @@
+# Dependency refresh, LineJS 3.6.13 and review fixes - 2026-12-10
+
+On Windows 11 x64, with the local Node 26.5.0 and the new portable runtime Node 24.24.0:
+
+- **Dependencies.** Every direct dependency is at its latest release, and `npm audit`
+  reports 0 vulnerabilities (previously 10: undici, ws, zod, cross-spawn, body-parser,
+  hono and others, pulled in through LineJS and the MCP SDK).
+  - LineJS moved from JSR 3.4.2 to the npm build `@evex-dev/linejs` 3.6.13 (Thrift
+    0.25.0). The JSR registry entry and the Thrift override are gone.
+  - The portable runtime is Node 24.24.0 LTS.
+- **LineJS 3.6.13 E2EE break, fixed.** 3.6.13 moved E2EE decryption into ES private
+  methods. That broke the existing `Object.create` key views: every Letter Sealing
+  read and E2EE media download failed with "Receiver must be an instance of class
+  E2EE". The existing tests stubbed decryption and did not catch it.
+  - The views are now real SDK instances.
+  - New tests round-trip real SDK ciphertext for sent and received 1:1 text, a group
+    key generation, and E2EE image metadata.
+- **Review fixes:**
+  - A U+2028/U+2029 character no longer kills the shared LINE worker.
+  - Automatic discovery no longer widens another client's scope; it runs every 5
+    minutes and audits only additions.
+  - Transient login failures retry instead of disconnecting the account. Transient
+    decryption failures retry instead of archiving a placeholder.
+  - One failing OpenChat room no longer blocks the others.
+  - A failed drain still completes shutdown.
+  - Validation errors name the field, rate limits count each request once, and a
+    paused gateway exits 7.
+  - Codex installation works for non-elevated Windows users.
+- **Measurements** on a 200k-message archive:
+
+  | Operation | Before | After |
+  |---|---|---|
+  | Search, first page | up to 412 ms | about 2.5 ms |
+  | Account status | 108 ms | 11 ms |
+  | MCP `tools/list` | 17.6 KB | 8.2 KB |
+
+  Data-command startup is about half (47 ms instead of 94 ms).
+- **Passed:**
+  - `npm run check`.
+  - The full suite on both Node 26.5.0 and Node 24.24.0: 464 tests, 462 pass, 2
+    POSIX-only skips. This includes the native Windows Codex helper test as a
+    standard user.
+  - `test:smoke`.
+  - `package` and `test:package-cli`: a fresh install with no registry or override
+    configuration.
+  - The Windows portable build and `test:portable`, with Node 24.24.0.
+  - `test:credentials:native` (synthetic DPAPI).
+- **Not run:**
+  - A live LINE account with LineJS 3.6.13: login, Talk/OpenChat reception, Letter
+    Sealing sends and media against real LINE servers.
+  - macOS and Linux portable builds (left to CI).
+  - `test:codex:native` (macOS only) and `test:tunnel`.
+
 # Native macOS Codex acceptance - 2026-10-08
 
 On Ryan's Apple Silicon Mac, macOS 27.0.1, using Node 26.5.0:

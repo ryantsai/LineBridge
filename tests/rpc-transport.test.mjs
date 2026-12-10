@@ -3,13 +3,19 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {syncBuiltinESMExports} from 'node:module';
 import {Protocols,LINEStruct} from '@evex/linejs/thrift';
-import {encodeLegyHeaders} from '../node_modules/@evex/linejs/base/request/legy.js';
 import {LineDriver} from '../server/drivers.mjs';
 import {rpcDiagnostic,retryAfterMs,MAX_RETRY_AFTER_MS} from '../server/rpc-transport.mjs';
 import {monitorRetryMs} from '../server/monitor-policy.mjs';
 import {LiveMonitor,pollDiagnostic} from '../protocol/monitor.mjs';
 import {debugDetails} from '../server/debug-logging.mjs';
 
+// LEGY inner-header frame (u16 length, u16 count, then u16-prefixed key/value
+// pairs), written here so the test does not import a LineJS internal path.
+function encodeLegyHeaders(headers){
+  const u16=n=>{const b=Buffer.alloc(2);b.writeUInt16BE(n);return b;},parts=[u16(Object.keys(headers).length)];
+  for(const [key,value] of Object.entries(headers)){const k=Buffer.from(key,'ascii'),v=Buffer.from(value,'utf8');parts.push(u16(k.length),k,u16(v.length),v);}
+  const body=Buffer.concat(parts);return Buffer.concat([u16(body.length),body]);
+}
 function driver(t,fetch,encrypted=false){
   const d=new LineDriver({device:'IOSIPAD'},{},{fault:()=>{}},{fetch});t.after(()=>d.stop());
   d.client.legy.encrypted=encrypted;d.client.authToken='synthetic-token-only';return d;

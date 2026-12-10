@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {createServer} from 'node:http';
-import {mkdtemp,writeFile,readFile} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,realpath,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {spawn} from 'node:child_process';
@@ -20,7 +20,9 @@ async function cli(args,options={}){
   const code=await runCli(args,{env:{},stdout:{write:s=>{stdout+=s;}},stderr:{write:s=>{stderr+=s;}},...options});
   return {code,json:JSON.parse(stdout),stdout,stderr};
 }
-async function directory(t){const dir=await mkdtemp(join(tmpdir(),'linebridge-discovery-'));t.after(()=>removeClientFixture(dir));return dir;}
+// The service records realpath(dataDir) in service.json, so fixtures do too; the
+// temp root itself may be non-canonical (Windows 8.3 names, macOS /var -> /private/var).
+async function directory(t){const dir=await mkdtemp(join(tmpdir(),'linebridge-discovery-'));t.after(()=>removeClientFixture(dir));return realpath(dir);}
 async function fixture(t){
   const dir=await directory(t),items=new Map();let reads=0;
   const credentials={protection:'synthetic',create:async(profile,url,value)=>items.set(profile,{url,...value}),get:async profile=>{reads++;return items.get(profile);},forget:async profile=>items.delete(profile)};
@@ -99,6 +101,18 @@ test('discovery output is allowlisted and ignores ambient credentials and remote
   assert.deepEqual(requests.map(r=>r.url),['http://127.0.0.1:53210/','http://127.0.0.1:53210/admin/discovery']);
   for(const {options} of requests){assert.equal(options.method,'GET');assert.equal(options.redirect,'error');assert.ok(options.signal);assert.ok(!options.headers.Authorization);assert.ok(!options.headers['CF-Access-Client-Secret']);}
   assert.equal(requests[1].options.headers.Cookie,'lb_admin=synthetic_cookie_12345');assert.ok(!result.stdout.includes('synthetic_cookie'));
+});
+
+test('discovery canonicalizes a non-canonical --data-dir spelling like status does',async t=>{
+  const dir=await directory(t),m={runtime:'node',instance:'synthetic',adminPort:53210,gatewayPort:53211,dataDir:dir};await writeFile(join(dir,'service.json'),JSON.stringify(m));
+  const variants=[];
+  if(process.platform==='win32')variants.push(dir[0].toLowerCase()+dir.slice(1),dir.toUpperCase());
+  else{const link=join(await directory(t),'linebridge-discovery-link');await symlink(dir,link);variants.push(link);}
+  for(const variant of variants){
+    let requests=0;
+    const result=await cli(['discover','--data-dir',variant],{store:{get:()=>assert.fail('Discovery must not open credentials')},fetchImpl:async()=>++requests===1?new Response('',{headers:{'set-cookie':'lb_admin=synthetic_cookie_12345'}}):Response.json({instance:m.instance,version:'0.7.16',gatewayEnabled:true,cli:{platform:process.platform,node:process.execPath,script:resolve('bin/linebridge.mjs')},profiles:[]})});
+    assert.equal(result.code,0,`${variant}: ${result.stdout}`);assert.equal(result.json.dataDir,dir);assert.equal(requests,2);
+  }
 });
 
 test('stopped discovery is empty; invalid options and service metadata fail before networking',async t=>{
