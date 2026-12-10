@@ -65,7 +65,7 @@ async function handle(request){
       driver=new LineDriver(params.account,storage,{qr:v=>event('qr',v),pin:v=>event('pin',v),fault:v=>event('fault',v)});sessions.set(driver,params.session);
       // Do not hold the lifecycle queue during login: disconnect/reconnect must
       // still be able to cancel an outstanding QR or token request.
-      drivers.set(accountId,driver);result=driver.login(!!params.qr);
+      drivers.set(accountId,driver);result=driver.login(params.email?{email:params.email.email,password:params.email.password}:!!params.qr);
     }else{
       const driver=drivers.get(accountId);if(!driver)throw new HubError(409,'account_disconnected','Account is not connected.');
       switch(method){

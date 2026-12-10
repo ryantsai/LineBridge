@@ -1,6 +1,6 @@
 import { BaseClient } from '@evex/linejs/base';
 import { EnvHttpProxyAgent, fetch as lineFetch } from 'undici';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomInt, createHash } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fail, SendRejectedError } from './errors.mjs';
 import {AliasResolver,contactName} from './aliases.mjs';
@@ -81,6 +81,10 @@ export class LineDriver {
       void storage.set('bridge.authToken', token).catch(() => events.fault('vault_write_failed'));
     });
     this.client.on('end', () => events.fault('session_expired'));
+    // LineJS keys the email-login certificate by the plain address; vault key names are not encrypted.
+    const certKey = email => `cert:${createHash('sha256').update(String(email)).digest('hex')}`;
+    this.client.loginProcess.registerCert = (cert, email) => storage.set(certKey(email), cert);
+    this.client.loginProcess.getCert = email => storage.get(certKey(email));
     // LINE rotates refresh tokens, but the SDK refreshes once per rejected call
     // and drops the rotated token. Concurrent receivers would spend the same token
     // and a later refresh would fail, forcing a new QR login. Share one refresh.
@@ -97,14 +101,19 @@ export class LineDriver {
     if (typeof result.refreshToken === 'string' && result.refreshToken) await this.storage.set('refreshToken', result.refreshToken);
     if (result.tokenIssueTimeEpochSec != null && result.durationUntilRefreshInSec != null) await this.storage.set('expire', result.tokenIssueTimeEpochSec + result.durationUntilRefreshInSec);
   }
-  async login(qr=false) {
-    const token = qr ? undefined : await this.storage.get('bridge.authToken');
-    if (!qr && !token) fail(409,'login_required','Connect this account with QR login first.');
+  // mode: false resumes the stored token, true pairs by QR, {email,password} signs in with a password.
+  async login(mode=false) {
+    const email = mode && typeof mode === 'object' ? mode : null, qr = mode === true;
+    const token = qr || email ? undefined : await this.storage.get('bridge.authToken');
+    if (!qr && !email && !token) fail(409,'login_required','Connect this account with QR login first.');
+    // LineJS defaults to a fixed, published PIN that protects the E2EE key handoff; use a fresh one.
+    const options = email ? { email: email.email, password: email.password, pincode: String(randomInt(0, 1e6)).padStart(6, '0') } : qr ? { qr: true } : { authToken: token };
     // BaseClient avoids high-level login's catch-all E2EE key re-registration on token resume.
-    try{await this.client.loginProcess.login(qr ? { qr: true } : { authToken: token });}
+    try{await this.client.loginProcess.login(options);}
     catch(error){
       // Resuming cannot repair rejected or unrefreshable credentials; ask for QR.
-      if(!qr&&accountDiagnostic(error).kind==='auth')fail(409,'login_required','LINE requires a new QR login to authorize this device.');
+      if(!qr&&!email&&accountDiagnostic(error).kind==='auth')fail(409,'login_required','LINE requires a new QR login to authorize this device.');
+      if(email&&(['RequestError','RegExpUnmatch'].includes(error?.name)))fail(401,'email_login_rejected','LINE did not accept this email login. Check the email and password, or use QR login.');
       throw error;
     }
     this.ready = true;

@@ -23,6 +23,7 @@ A failed request never authorizes starting a service, tunnel, LINE login, enroll
 
 - Prefer an existing protected profile. Never put bearer tokens, Cloudflare Access secrets or credential JSON in arguments, chat, logs or files.
 - Enroll only when the user asks: pipe an existing token to `auth enroll --token-stdin`, or the complete credential object to `--credential-stdin`. Enrollment stores an existing grant; it neither creates nor expands one. `auth forget` removes only the local profile (it does not revoke the token) and runs only on explicit request.
+- Never ask for, accept, type or pipe a LINE password. For email login, give the user `linebridge login --account A --email ADDRESS` to run in their own terminal (hidden prompt); see [email login](../../../CLI.md#email-login).
 - A profile is bound to its gateway origin; never work around a mismatch or send it to another URL. See [credentials](../../../CLI.md#credentials).
 - stdout can contain chat text and identifiers: reveal only what the request needs, and never echo raw credentials or diagnostic payloads.
 

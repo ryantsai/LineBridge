@@ -289,7 +289,13 @@
   <dialog id="login-dialog" aria-labelledby="login-dialog-title">
     <div class="dialog-head"><h2 id="login-dialog-title">掃描 QR Code</h2><button type="button" class="icon-btn" id="close-login" data-icon="x" aria-label="關閉"></button></div>
     <div id="login-content" class="login-content"></div>
-    <p class="dialog-note">用手機 LINE 掃描並完成確認，QR Code 只顯示在這台電腦。</p>
+    <form id="email-login-form" class="email-login" hidden autocomplete="on">
+      <label class="field"><span>LINE 電子郵件</span><input name="email" type="email" required maxlength="254" autocomplete="username" spellcheck="false"></label>
+      <label class="field"><span>密碼</span><input name="password" type="password" required minlength="8" maxlength="128" autocomplete="current-password"></label>
+      <button class="btn primary full" type="submit">登入</button>
+    </form>
+    <p class="dialog-note" id="login-note">用手機 LINE 掃描並完成確認，QR Code 只顯示在這台電腦。</p>
+    <button type="button" class="link-btn" id="login-method">改用電子郵件與密碼登入</button>
     <button class="btn full" id="cancel-login">取消</button>
   </dialog>
 

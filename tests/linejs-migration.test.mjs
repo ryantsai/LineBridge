@@ -141,3 +141,10 @@ test('real personal E2EE image metadata decrypts through the media view and stay
   const result=await f.driver.media({id:friend,kind:'direct'},{id:'790',media:{kind:'image',encrypted:true}});
   assert.equal(result.data,png.toString('base64'));
 });
+test('email login still matches the LineJS checks, PIN option and certificate hooks the driver relies on',async()=>{
+  const {LOGIN_EMAIL,LOGIN_PASSWORD}=await import('../server/hub.mjs');
+  const code=await readFile(new URL('../node_modules/@evex/linejs/dist/base-DVzx47XV.mjs',import.meta.url),'utf8');
+  assert.ok(code.includes(`const EMAIL_REGEX = /${LOGIN_EMAIL.source}/;`)&&code.includes(`const PASSWORD_REGEX = /${LOGIN_PASSWORD.source}/;`),'Hub validation mirrors LineJS email/password checks');
+  assert.match(code,/requestEmailLoginV2\(options\.email, options\.password, options\.pincode\)/);assert.match(code,/requestEmailLogin\(options\.email, options\.password, options\.pincode, options\.e2ee\)/);
+  for(const call of ['await this.getCert(email)','await this.registerCert(response.certificate, email)','await this.registerCert(response[2], email)'])assert.ok(code.includes(call),`Certificate hook still used: ${call}`);
+});

@@ -22,6 +22,19 @@ const tokenInput=z.object({name:z.string().trim().min(1).max(80),days:z.number()
 const tokenScopeInput=z.object({grants:z.array(z.object(grantFields).strict()).min(1).max(30),currentGrants:z.array(z.object({accountId:z.string(),read:z.boolean(),send:z.boolean(),chatIds:z.array(z.string()).max(1000).optional(),localOnly:z.boolean().optional()}).strict()).max(30),confirmed:z.literal(true)}).strict();
 // Order-insensitive identity of a grant list; omitted chatIds (all designated chats) differs from any list.
 const grantKey=grants=>JSON.stringify(grants.map(g=>[g.accountId,g.read,g.send,g.chatIds?[...g.chatIds].sort():null,g.localOnly===true]).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0));
+// Mirror LineJS's email-login checks so a malformed value fails here, before any LINE request.
+export const LOGIN_EMAIL=/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*$/,LOGIN_PASSWORD=/^[a-zA-Z0-9!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]{8,}$/;
+// Messages never echo the submitted values; the password lives only in this call chain.
+export function loginMode(input={}){
+  if(input===null||typeof input!=='object'||Array.isArray(input))fail(400,'invalid_json','Send a JSON object body.');
+  const method=input.method??'qr',keys=Object.keys(input);
+  if(method==='qr'&&keys.every(k=>k==='method'))return true;
+  if(method!=='email'||keys.some(k=>!['method','email','password'].includes(k)))fail(400,'invalid_input','Use {"method":"qr"} or {"method":"email","email":…,"password":…}.');
+  const email=typeof input.email==='string'?input.email.trim():'';
+  if(email.length>254||!LOGIN_EMAIL.test(email))invalid('email','enter the email address registered to the LINE account.');
+  if(typeof input.password!=='string'||input.password.length>128||!LOGIN_PASSWORD.test(input.password))invalid('password','LINE email login needs at least 8 ASCII letters, digits or symbols, without spaces.');
+  return {email,password:input.password};
+}
 const localAccessInput=z.object({read:z.boolean(),send:z.boolean()}).strict();
 export const adminActor={id:'local-admin',admin:true};
 export const localActor=Object.freeze({id:'local-agent',local:true});
@@ -159,7 +172,7 @@ export class Hub {
       if(this.store.setting(`monitor:${id}`,false))await this.monitor(id,true,{restore:true});
     } catch(error) {
       if(this.runtime.get(id)!==r || this.stopping || r.status==='reconnecting') return;
-      const auth=error?.code==='login_required';driver?.stop();r.status='error';r.error=auth?'login_required':'line_login_failed';r.qr=null;r.pin=null;
+      const auth=error?.code==='login_required';driver?.stop();r.status='error';r.error=auth?'login_required':error?.code==='email_login_rejected'?'email_login_rejected':'line_login_failed';r.qr=null;r.pin=null;
       // Only rejected credentials clear the saved connection. A transient resume failure retries
       // (auditing the first failure of a streak); an interactive QR attempt is never retried.
       if(auth||qr||!r.reconnectFailures)this.store.audit('local-admin','account.connect',id,null,'failed');
@@ -176,9 +189,9 @@ export class Hub {
     r.accountHealth={...r.accountHealth,status:'retrying',lastAttemptAt:now,consecutiveFailures:failures,nextRetryAt:new Date(Date.now()+delay).toISOString(),lastFailure:{at:now,...accountDiagnostic(error),retryInMs:delay}};
     clearTimeout(r.reconnectTimer);r.reconnectTimer=setTimeout(()=>{r.reconnectTimer=null;if(!this.stopping&&this.runtime.get(id)===r)void this.connect(id,false).catch(()=>{});},delay);r.reconnectTimer.unref();
   }
-  beginLogin(id) { const a=this.record(id);if(a.kind!=='line') fail(400,'invalid_account','Sandbox accounts do not need QR login.');
-    const r=this.runtime.get(id);if(['connected','awaiting_login','connecting'].includes(r?.status)) fail(409,'login_in_progress','Disconnect or cancel the current session first.');
-    void this.connect(id,true);return {status:'awaiting_login'};
+  beginLogin(id,input) { const a=this.record(id);if(a.kind!=='line') fail(400,'invalid_account','Sandbox accounts do not need to log in.');
+    const mode=loginMode(input??{}),r=this.runtime.get(id);if(['connected','awaiting_login','connecting'].includes(r?.status)) fail(409,'login_in_progress','Disconnect or cancel the current session first.');
+    void this.connect(id,mode);return {status:'awaiting_login',method:mode===true?'qr':'email'};
   }
   loginState(id) {this.record(id);const r=this.runtime.get(id);return {status:r?.status ?? 'disconnected',qr:r?.qr ?? null,pin:r?.pin ?? null,error:r?.error ?? null};}
   disconnect(id,forget=false) {

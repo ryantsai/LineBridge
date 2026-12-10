@@ -169,6 +169,8 @@ node bin/linebridge.mjs status   # 確認 status: running
 3. 依上方步驟執行 `discover` 取得既有 CLI 路徑與 profile；精靈的連線說明是選用備援。使用**完整 CLI 執行方式與原樣 `--profile`**，保留路徑、引號及 PowerShell 的 `&`。不要猜 profile 名稱，或混用 API 金鑰標籤、`default` 與其他 profile。
 4. profile 自動存於 Windows DPAPI、macOS Keychain 或 Linux Secret Service（`/usr/bin/secret-tool`）。儲存區鎖定／不可用時交由使用者處理，不改用明文、不複製秘密到聊天。[憑證需求與手動流程](CLI.md#credentials)。
 
+**電子郵件登入（QR Code 的替代方式）。** LINE 帳號已綁定電子郵件與密碼時，管理畫面的登入對話框提供「改用電子郵件與密碼登入」。無畫面的主機上，由使用者在自己的終端機執行 `linebridge login --account ACCOUNT_ID --email ADDRESS [--data-dir DIR]`。密碼從隱藏輸入（或 `--password-stdin`）讀取，只送到這台電腦的本機管理 API；不接受命令列參數，也不記錄、不儲存，憑證庫只保存登入後的 LINE 工作階段，以及以雜湊鍵名保存的裝置憑證。接著 LINE 需要 6 位數 PIN（每次登入重新產生，顯示於對話框或 stderr），請在手機 LINE 輸入。**AI 代理不得索取、接收、代為輸入或以管線傳送使用者的 LINE 密碼**：提供完整指令，由使用者自行輸入密碼。電子郵件或密碼錯誤會回報 `email_login_rejected`，不會自動重試。LINE 只接受 8 個字元以上、不含空白的 ASCII 英數字或符號密碼；否則請改用 QR Code。詳見 [電子郵件登入](CLI.md#email-login)。
+
 精靈的聊天室清單可依名稱、類型或 ID 搜尋，篩選不會取消已勾選的聊天室。選用「自動加入新聊天室」並確認後，監聽期間每 5 分鐘探索新的一對一、群組與 OpenChat（失敗時逐步延長，最長 60 分鐘），加入本機 profile 的讀取 + 傳送授權並封存新訊息。目前未勾選的聊天室仍排除在外；其他 AI 用戶端或免權杖本機存取也會取得的新聊天室會略過並顯示警告，自動加入上限為 1,000 個；停止監聽、帳號離線或授權撤銷／到期時不會自動加入新聊天室。
 
 專用 profile 限同一個本機閘道及確認過的聊天室。監控指定、read/send grant 與本機受保護的 profile 是不同層次；只有監控指定不代表既有 token 已有權限。有效的本機 AI 設定可用聊天室 AI 開關同步監控與 managed grant，或重新開啟設定精靈，在 v0.7.7 起的「更新範圍」確認新增／移除項目；保留原 profile、token 與到期日，不必停用或重新登錄。此操作不會續期。缺少、鎖定、撤銷或過期的 profile 應依介面提示處理，不可自動建立新授權。手動／遠端 client 的 grant 須另行審查，詳見 [範圍更新](CONNECTIONS.md#chat-toggles-and-managed-local-ai-access)。關閉「自動加入新聊天室」會保留已加入的聊天室；停用本機 AI 設定則立即撤銷授權。`auth forget` 只移除本機 profile，不撤銷伺服器 token。LINE 配對、權限確認及必要的 OS 授權提示需要使用者操作。

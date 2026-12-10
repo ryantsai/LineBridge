@@ -9,6 +9,7 @@ import {VERSION} from '../server/version.mjs';
 const help=`LineBridge ${VERSION} — local LINE MCP / HTTP gateway
 
 Usage: linebridge [serve|tray|status|stop|shutdown] [options]
+       linebridge login --account ID --email ADDRESS [--password-stdin] [--data-dir DIR]
        linebridge discover|version|accounts|chats|read|refresh|search|events|send|send-flex|receipt|media|auth [options]
        linebridge codex preview|install|uninstall|verify [options]
        linebridge mcp --profile NAME --url GATEWAY [--tools read|read-send]
@@ -18,6 +19,9 @@ Usage: linebridge [serve|tray|status|stop|shutdown] [options]
   status                   Inspect the service for this data directory
   stop                     Gracefully stop that service
   shutdown                 維護關閉：退出桌面／系統匣及此資料目錄的服務，等待釋放
+  login                    Sign a LINE account in with email + password, then approve
+                           the PIN shown here in LINE on your phone. The password is read
+                           from a hidden prompt (or stdin) and never from the command line.
   --instance ID            shutdown: require the service instance shown by status
   --timeout-ms MS          shutdown: total wait budget, 1000–120000 (default 30000)
   --resume                 serve: 更新後明確解除維護並啟動；保留原資料目錄及連接埠
@@ -42,11 +46,14 @@ Both listeners bind to 127.0.0.1. Scoped Bearer tokens are required by default.
 Run on your PC and expose only the AI gateway through a tunnel.
 `;
 async function main(){
-  const {values,positionals}=parseArgs({allowPositionals:true,options:{'data-dir':{type:'string'},'admin-port':{type:'string'},'gateway-port':{type:'string'},'require-token':{type:'boolean'},'trust-local':{type:'boolean'},instance:{type:'string'},'timeout-ms':{type:'string'},resume:{type:'boolean'},version:{type:'boolean'},help:{type:'boolean'}}});
+  if(process.argv.some(arg=>/^--password(=|$)/.test(arg)))throw new Error('Never put a password on the command line. Run linebridge login without it for a hidden prompt, or use --password-stdin.');
+  const {values,positionals}=parseArgs({allowPositionals:true,options:{'data-dir':{type:'string'},'admin-port':{type:'string'},'gateway-port':{type:'string'},'require-token':{type:'boolean'},'trust-local':{type:'boolean'},instance:{type:'string'},'timeout-ms':{type:'string'},resume:{type:'boolean'},account:{type:'string'},email:{type:'string'},'password-stdin':{type:'boolean'},version:{type:'boolean'},help:{type:'boolean'}}});
   if(values.help){console.log(help);return;}if(values.version){console.log(VERSION);return;}
   if(!['win32','darwin','linux'].includes(process.platform))throw new Error('LineBridge supports Windows, macOS and Linux.');
   if(Number(process.versions.node.split('.')[0])<24)throw new Error('LineBridge requires Node.js 24 or newer.');
-  const command=positionals[0]??'serve';if(positionals.length>1||!['serve','tray','status','stop','shutdown'].includes(command))throw new Error('Use linebridge serve, tray, status, stop or shutdown. See --help.');
+  const command=positionals[0]??'serve';if(positionals.length>1||!['serve','tray','status','stop','shutdown','login'].includes(command))throw new Error('Use linebridge serve, tray, status, stop, shutdown or login. See --help.');
+  if((command==='login')!==(values.account!==undefined&&values.email!==undefined)||command!=='login'&&values['password-stdin']!==undefined)throw new Error('login needs --account and --email; --account, --email and --password-stdin are for login only.');
+  if(command==='login'&&['admin-port','gateway-port','require-token','trust-local'].some(key=>values[key]!==undefined))throw new Error('login finds the running service from --data-dir.');
   if(values.resume&&command!=='serve'||command!=='shutdown'&&(values.instance!==undefined||values['timeout-ms']!==undefined))throw new Error('--resume is for serve; --instance and --timeout-ms are for shutdown.');
   if(command==='shutdown'&&['admin-port','gateway-port','require-token','trust-local'].some(key=>values[key]!==undefined))throw new Error('shutdown uses verified instance metadata. Use --data-dir, --instance and --timeout-ms only.');
   if(command==='tray'){
@@ -90,6 +97,12 @@ async function main(){
     }else{if(!response.ok)throw new Error('No service state.');state=await response.json();}
   }catch{console.log(JSON.stringify({status:'unavailable',dataDir,pid:m.pid,...maintenanceState}));process.exitCode=1;return;}
   if(state.instance!==m.instance)throw new Error('The service instance has changed. Refusing to stop an unrelated process.');
+  if(command==='login'){
+    const {readPassword,emailLogin}=await import('../client/email-login.mjs'),password=await readPassword({fromStdin:values['password-stdin']===true});
+    const call=async(path,init)=>{const response=await request(path,{...init,headers:{Cookie:cookie,...(init?{Origin:base,'X-Line-Bridge':'dashboard','Content-Type':'application/json'}:{})}});return {ok:response.ok,body:await response.json().catch(()=>null)};};
+    const result=await emailLogin({post:(path,body)=>call(path,{method:'POST',body:JSON.stringify(body)}),get:path=>call(path),account:values.account,email:values.email,password});
+    console.log(JSON.stringify(result));if(result.status!=='connected')process.exitCode=1;return;
+  }
   if(command==='status'){console.log(JSON.stringify({status:'running',version:state.version,backend:state.backend,instance:state.instance,pid:m.pid,adminPort:m.adminPort,gatewayPort:m.gatewayPort,dataDir,authentication:state.authentication,mcpUrl:`http://127.0.0.1:${m.gatewayPort}/mcp`,apiUrl:`http://127.0.0.1:${m.gatewayPort}/api/v1`,dashboardUrl:base,accounts:state.accounts,...maintenanceState}));return;}
   const response=await request('/admin/shutdown',{method:'POST',headers:{Cookie:cookie,Origin:base,'X-Line-Bridge':'dashboard','Content-Type':'application/json'},body:JSON.stringify({instance:m.instance})});
   if(!response.ok)throw new Error('The service could not be stopped.');

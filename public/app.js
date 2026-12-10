@@ -408,17 +408,37 @@ $('#account-form').addEventListener('submit',event=>{event.preventDefault();acti
 async function tryDemo(){const existing=state?.accounts.find(a=>a.kind==='demo');if(existing){selectedAccount=existing.id;if(existing.status!=='connected')await api(`/accounts/${existing.id}/reconnect`,{method:'POST',body:'{}'});}else{const a=await api('/accounts',{method:'POST',body:JSON.stringify({label:'沙盒帳號',kind:'demo',device:'IOSIPAD'})});selectedAccount=a.id;}selectedChat=null;sendAttempt=null;await refresh();await loadChats();toast('已開啟沙盒，使用模擬資料');}
 $('#try-demo').addEventListener('click',()=>action(tryDemo));
 $('#chat-form').addEventListener('submit',event=>{event.preventDefault();action(async()=>{const chat=await api(`/accounts/${selectedAccount}/chats`,{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(event.currentTarget)))});$('#chat-dialog').close();$('#chat-form').reset();await loadChats();if($('#setup-dialog').open)wizard.chatAdded(chat.id);});});
-async function login(id){await api(`/accounts/${id}/login`,{method:'POST',body:'{}'});loginAccount=id;loginView='';$('#login-content').innerHTML='<div class="login-wait"><span class="spinner"></span><p>正在取得 QR Code…</p></div>';$('#login-dialog').showModal();clearInterval(loginTimer);loginTimer=setInterval(()=>{void pollLogin();},1500);await pollLogin();}
+// Email login: the password goes from this local page straight to the local service and is never stored.
+function loginMethod(email){
+  $('#login-dialog-title').textContent=email?'電子郵件登入':'掃描 QR Code';$('#email-login-form').hidden=!email;$('#login-content').hidden=email;
+  $('#login-note').textContent=email?'密碼只傳給這台電腦上的 LineBridge，不會儲存。登入後請在手機 LINE 輸入顯示的 PIN。':'用手機 LINE 掃描並完成確認，QR Code 只顯示在這台電腦。';
+  $('#login-method').textContent=email?'改用 QR Code 登入':'改用電子郵件與密碼登入';
+}
+async function login(id,body={}){
+  const email=body.method==='email';
+  try{await api(`/accounts/${id}/login`,{method:'POST',body:JSON.stringify(body)});}finally{$('#email-login-form').elements.password.value='';}
+  loginAccount=id;loginView='';loginMethod(false);$('#login-dialog-title').textContent=email?'電子郵件登入':'掃描 QR Code';$('#login-method').hidden=email;
+  $('#login-content').innerHTML=`<div class="login-wait"><span class="spinner"></span><p>${email?'正在登入 LINE…':'正在取得 QR Code…'}</p></div>`;if(!$('#login-dialog').open)$('#login-dialog').showModal();
+  clearInterval(loginTimer);loginTimer=setInterval(()=>{void pollLogin();},1500);await pollLogin();
+}
+async function switchLogin(){
+  const id=loginAccount??$('#email-login-form').dataset.account,email=$('#email-login-form').hidden;
+  clearInterval(loginTimer);if(loginAccount)await api(`/accounts/${loginAccount}/disconnect`,{method:'POST',body:'{}'});loginAccount=null;
+  if(email){$('#email-login-form').dataset.account=id;loginMethod(true);$('#email-login-form').elements.email.focus();}else await login(id);
+}
+$('#login-method').addEventListener('click',()=>action(switchLogin));
+$('#email-login-form').addEventListener('submit',event=>{event.preventDefault();action(async()=>{const form=event.currentTarget,button=form.querySelector('[type=submit]');button.disabled=true;
+  try{await login(form.dataset.account,{method:'email',email:form.elements.email.value.trim(),password:form.elements.password.value});}finally{button.disabled=false;form.elements.password.value='';}});});
 async function pollLogin(){
   if(!loginAccount)return;
   try{const data=await api(`/accounts/${loginAccount}/login`),view=JSON.stringify([data.qr,data.pin,data.status]);
     // Polling repeats every 1.5 s; redraw only when the QR, PIN or status changes.
-    if(view!==loginView){loginView=view;$('#login-content').innerHTML=data.qr?`<div class="qr"><img src="${escape(data.qr)}" alt="LINE 登入 QR Code"><span class="qr-scan" aria-hidden="true"></span></div>${data.pin?`<p class="pin-label">請在手機確認此 PIN</p><strong class="pin">${escape(data.pin)}</strong>`:''}`:`<div class="login-wait"><span class="spinner"></span><p>${escape(nice(data.status))}</p></div>`;}
+    if(view!==loginView){loginView=view;$('#login-content').innerHTML=data.qr?`<div class="qr"><img src="${escape(data.qr)}" alt="LINE 登入 QR Code"><span class="qr-scan" aria-hidden="true"></span></div>${data.pin?`<p class="pin-label">請在手機確認此 PIN</p><strong class="pin">${escape(data.pin)}</strong>`:''}`:data.pin?`<p class="pin-label">請在手機 LINE 輸入此 PIN</p><strong class="pin">${escape(data.pin)}</strong>`:`<div class="login-wait"><span class="spinner"></span><p>${escape(nice(data.status))}</p></div>`;}
     if(data.status==='connected'){clearInterval(loginTimer);loginAccount=null;$('#login-dialog').close();toast('LINE 帳號已連線');await refresh();await loadChats();}
-    else if(data.status==='error') {clearInterval(loginTimer);loginView='error';$('#login-content').innerHTML=`<div class="login-wait error">${icon('alert')}<p>登入失敗或已過期，請取消後重試。</p></div>`;await refresh();}
+    else if(data.status==='error') {clearInterval(loginTimer);loginView='error';$('#login-method').hidden=false;$('#login-content').innerHTML=`<div class="login-wait error">${icon('alert')}<p>${data.error==='email_login_rejected'?'LINE 不接受此電子郵件或密碼，請確認後重試，或改用 QR Code。':'登入失敗或已過期，請取消後重試。'}</p></div>`;await refresh();}
   }catch(error){toast(error.message,true);clearInterval(loginTimer);}
 }
-async function cancelLogin(){clearInterval(loginTimer);if(loginAccount)await api(`/accounts/${loginAccount}/disconnect`,{method:'POST',body:'{}'});loginAccount=null;$('#login-dialog').close();await refresh();if(selectedAccount)await loadChats();}
+async function cancelLogin(){clearInterval(loginTimer);if(loginAccount)await api(`/accounts/${loginAccount}/disconnect`,{method:'POST',body:'{}'});loginAccount=null;$('#email-login-form').reset();$('#login-method').hidden=false;loginMethod(false);$('#login-dialog').close();await refresh();if(selectedAccount)await loadChats();}
 $('#cancel-login').addEventListener('click',()=>action(cancelLogin));$('#close-login').addEventListener('click',()=>action(cancelLogin));$('#login-dialog').addEventListener('cancel',event=>{event.preventDefault();action(cancelLogin);});
 
 function renderTokens(){

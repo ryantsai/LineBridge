@@ -747,6 +747,8 @@ dialog[open]::backdrop{background:rgb(10 14 20 / 30%);-webkit-backdrop-filter:bl
 .pin{display:block;margin-top:2px;font-size:30px;font-weight:700;letter-spacing:.3em;font-variant-numeric:tabular-nums;animation:fade-up .4s var(--ease)}
 .login-wait{display:flex;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:var(--text-3)}
 .login-wait.error{color:var(--danger-text)}
+#login-method{display:block;margin:12px auto 0}
+.email-login .btn{margin-top:18px}
 .spinner{width:28px;height:28px;border:2.5px solid var(--border-strong);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
 
 /* Toast */

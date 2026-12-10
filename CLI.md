@@ -30,6 +30,15 @@ macOS 使用 `./linebridge`。`shutdown` 會驗證服務身分與實際資料目
 
 第一次從尚無 `shutdown` 的舊版升級時，仍須一次性使用舊版 `stop` 並退出舊系統匣；新 CLI 遇到不支援維護協定的舊程序會拒絕處理。維護期間不要以忽略此標記的舊版程式或外部自動重啟工具啟動。合併 PR、產生套件與實際安裝為不同步驟；Linux 合成測試不代表 Windows 原生系統匣、DPAPI 或套件安裝已驗證。
 
+## Email login
+
+`linebridge login --account ACCOUNT_ID --email ADDRESS [--password-stdin] [--data-dir DIR]` signs a LINE account in with its registered email and password instead of a QR code. It is a service command: it needs the running service for that data directory, takes the account ID from the dashboard or admin API, and changes LINE login state, so run it only at the user's request.
+
+- The password is read from a hidden terminal prompt, or from stdin with `--password-stdin` (one line, at most 128 characters). Any `--password` argument is refused. The password goes only to the loopback admin API (`POST /admin/accounts/ID/login` with `{"method":"email","email":…,"password":…}`), then over the private worker pipe to LineJS. It is not logged, audited or stored. The vault keeps only the resulting session tokens and LINE's device certificate, under `cert:` plus the SHA-256 of the address.
+- LINE then asks the phone for a 6-digit PIN. LineBridge generates a fresh random PIN for every attempt, replacing LineJS's fixed default, and prints `Enter PIN … in LINE on your phone` to stderr (the dashboard shows it in the login dialog). After a successful login the stored certificate usually lets later email logins on the same device skip the PIN.
+- stdout receives one JSON value: `{"status":"connected","accountId":…}` (exit 0) or `{"status":"error","error":…}` (exit 1). `invalid_input` means the email or password format fails LineJS's checks: 8+ ASCII letters, digits or symbols, no spaces. `email_login_rejected` means LINE refused the credentials. `login_in_progress` means another login is running. `login_timeout` means no phone approval came within 5 minutes; the attempt is then cancelled. Interactive logins are never retried automatically, and a failed attempt keeps the previously saved connection.
+- Agents must not ask for, receive, type or pipe the user's LINE password. Give the user the exact command to run in their own terminal.
+
 ## Images and Flex messages
 
 Retrieve an image or voice message on demand using the ID returned by `events`. The message must

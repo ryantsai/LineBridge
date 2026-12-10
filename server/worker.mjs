@@ -97,7 +97,7 @@ export class ProtocolWorker {
     const call=(method,params)=>worker.call(method,{...params,accountId:id});
     return {
       ready:false,
-      async login(qr){const profile=await worker.call('connect',{accountId:id,account,storage:storage.getAll(),qr,session},240000);this.ready=true;return profile;},
+      async login(mode){const email=mode&&typeof mode==='object'?{email:mode.email,password:mode.password}:undefined;const profile=await worker.call('connect',{accountId:id,account,storage:storage.getAll(),qr:mode===true,...(email?{email}:{}),session},240000);this.ready=true;return profile;},
       check:signal=>worker.call('check',{accountId:id},ACCOUNT_CHECK_TIMEOUT_MS+5000,signal),discover:()=>call('discover'),
       read:(chat,limit,cursor)=>call('read',{chat,limit,cursor}),
       media:(chat,message)=>call('media',{chat,message}),
