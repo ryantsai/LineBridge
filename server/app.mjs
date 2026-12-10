@@ -178,6 +178,9 @@ export function createApps({hub,tunnels,root,adminPort=3210,gatewayPort=3211,clo
   gateway.get('/openapi.json',(req,res)=>res.json(openapi));
   gateway.get('/api/v1/accounts/:id/chats/:chatId/messages/:messageId/media',asyncRoute(async(req,res)=>{res.set('Cache-Control','no-store');res.json(await hub.media(req.actor,req.params.id,req.params.chatId,req.params.messageId));}));
   gateway.post('/api/v1/accounts/:id/chats/:chatId/flex',asyncRoute(async(req,res)=>res.json(await hub.sendFlex(req.actor,req.params.id,req.params.chatId,jsonBody(req),req.headers['idempotency-key']))));
+  // Read-only receipts: the same body and Idempotency-Key as the original send, never a dispatch.
+  gateway.post('/api/v1/accounts/:id/chats/:chatId/messages/receipt',(req,res)=>{const body=jsonBody(req);res.set('Cache-Control','no-store');res.json(hub.sendReceipt(req.actor,req.params.id,req.params.chatId,body.text,req.headers['idempotency-key'],'text',{acknowledgeOaTransport:body.acknowledgeOaTransport}));});
+  gateway.post('/api/v1/accounts/:id/chats/:chatId/flex/receipt',(req,res)=>{res.set('Cache-Control','no-store');res.json(hub.sendReceipt(req.actor,req.params.id,req.params.chatId,jsonBody(req),req.headers['idempotency-key'],'flex'));});
   gateway.post('/mcp',asyncRoute((req,res)=>mcpHandler(hub,req,res)));
   gateway.all('/mcp',(req,res)=>res.status(405).json({error:'method_not_allowed',message:'Use stateless Streamable HTTP POST.'}));
   gateway.use((req,res)=>res.status(404).json({error:'not_found'}));gateway.use(errors(true));

@@ -110,6 +110,12 @@ test('CLI delivery_unknown does not dispatch again, and revocation/pause still a
   const args=['send','--account',account.id,'--chat','demo-group','--key','cli-unknown-key','--text','synthetic ambiguity'];
   const first=await cli(args);assert.equal(first.code,8);assert.equal(first.json.error,'delivery_unknown');assert.equal(sends,1);
   const explicitReplay=await cli(args);assert.equal(explicitReplay.code,8);assert.equal(sends,1);
+  // receipt reads the ledger only: it exits 0 with the state, never 8, and never dispatches.
+  const receipt=await cli(['receipt',...args.slice(1)]);assert.equal(receipt.code,0);assert.equal(receipt.json.state,'unknown');assert.equal(receipt.json.evidence,'unavailable');
+  const missing=await cli(['receipt','--account',account.id,'--chat','demo-group','--key','cli-never-sent','--stdin'],{input:'synthetic ambiguity'});assert.equal(missing.json.state,'not_found');
+  const conflict=await cli(['receipt',...args.slice(1,-1),'other text']);assert.equal(conflict.code,6);assert.equal(conflict.json.error,'idempotency_conflict');
+  assert.equal((await cli(['receipt',...args.slice(1),'--payload','{}'])).code,2,'Exactly one text or payload source');
+  assert.equal(sends,1);
   store.setSetting('aiEnabled',false);assert.equal((await cli(['accounts'])).code,7);store.setSetting('aiEnabled',true);
   store.revoke(writer.id);assert.equal((await cli(['accounts'])).code,4);assert.equal(sends,1);
 });

@@ -7,6 +7,7 @@ import {AliasResolver,contactName} from './aliases.mjs';
 import {ACCOUNT_CHECK_TIMEOUT_MS,accountCheckError,accountDiagnostic} from './account-health.mjs';
 import {mediaDescriptor,archivedMedia,basicSticker,imageResult,audioResult,boundedResponse,decryptAuthenticatedMedia,MEDIA_TIMEOUT_MS} from './media.mjs';
 import {assertFlexTransport,validateFlex} from './flex.mjs';
+import {cardContent} from './cards.mjs';
 import {officialAccountCapability,OA_NOTICE} from './official-account.mjs';
 import {prepareText} from './send-preparation.mjs';
 import {dispatchText} from './send-dispatch.mjs';
@@ -32,8 +33,9 @@ export function normalizeMessage(raw, extra={}) {
   let timestamp = null;
   const numeric = Number(raw.createdTime ?? raw.timestamp);
   if (Number.isFinite(numeric) && numeric > 0 && numeric < 8640000000000000) timestamp = new Date(numeric).toISOString();
-  return { id: String(raw.id ?? ''), senderId: String(raw.from ?? ''), text: String(raw.text ?? ''), timestamp,
-    contentType: String(raw.contentType ?? 'NONE'), ...(mediaDescriptor(raw)?{media:mediaDescriptor(raw)}:{}), ...extra };
+  const card = cardContent(raw);
+  return { id: String(raw.id ?? ''), senderId: String(raw.from ?? ''), text: card ? card.text : String(raw.text ?? ''), timestamp,
+    contentType: String(raw.contentType ?? 'NONE'), ...(mediaDescriptor(raw)?{media:mediaDescriptor(raw)}:{}), ...(card?{card:card.card}:{}), ...extra };
 }
 
 export function squareMessages(response) {

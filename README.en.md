@@ -15,6 +15,8 @@ and requires an explicit security acknowledgment. OpenChat Flex is blocked pendi
 protocol verification; no LIFF fallback or automatic consent is used. These new
 paths have synthetic coverage. One authorized OA-recipient Flex test on 2026-10-06 was explicitly rejected with `INCOMPATIBLE_APP_VERSION`; successful acceptance/rendering remains unverified. This does not establish support for every recipient. Live image retrieval remains unverified. See [validation evidence](CLI.md#evidence-and-live-test-handoff).
 
+Received FLEX and RICH cards, such as bank or payment notices from Official Accounts, return their alt text and display text in `text` with a `card` object. When LINE provides no readable text, `card.unavailableReason` says so instead of leaving a silent empty message. Card images and links are never fetched. See [card text](CLI.md#images-and-flex-messages).
+
 **AI agents: after the user has paired LINE and confirmed access, discover the existing setup yourself. Do not require the user to copy the wizard's handoff, profile name, or monitored chatroom list.** Use the existing installation under the same OS user. `CLI_COMMAND` below means its launcher: `.\linebridge.cmd` on Windows, `./linebridge` on macOS and Linux, or the launcher's absolute path. On Windows, agents should run the `cli.node` and `cli.script` returned by `discover` (PowerShell: `& 'NODE' 'SCRIPT'`) instead of `linebridge.cmd`, so cmd.exe cannot rewrite arguments. A prepared source checkout can use `node bin/linebridge.mjs` with Node 24+ and dependencies installed.
 
 ```sh
@@ -199,7 +201,7 @@ Send only with the user's explicit approval of the **destination account/chat an
 CLI_COMMAND send --profile PROFILE_NAME --account ACCOUNT_ID --chat CHAT_ID --key IDEMPOTENCY_KEY --text-file APPROVED_UTF8_FILE
 ```
 
-Keep the same idempotency key for the same request. On `delivery_unknown` (exit code 8), establish whether the chat received the message. If unverifiable, report the unknown outcome and wait for the user's decision; do not blindly retry or change keys to bypass it. LINE acceptance does not prove delivery or reading. See [explicit sends](CLI.md#explicit-sends).
+Keep the same idempotency key for the same request. On `delivery_unknown` (exit code 8), establish whether the chat received the message. If unverifiable, report the unknown outcome and wait for the user's decision; do not blindly retry or change keys to bypass it. LINE acceptance does not prove delivery or reading. To check a lost or unknown outcome without sending, run `receipt` with the same key and content: it reports `accepted`, `pending`, `rejected`, `unknown` or `not_found` and never dispatches. See [explicit sends](CLI.md#explicit-sends) and [send receipts](CLI.md#read-only-send-receipts).
 
 Troubleshoot the execution host, existing service, profile, grant expiry/revocation, designation, AI pause state, and each stream's success timestamp/sanitized `lastFailure`. Ordinary timeouts do not justify resetting accounts or deleting archives. Request pairing only when a new QR login is explicitly required. Report error codes, states, timestamps, and unready items without raw responses, headers, credentials, or chat text. Service reachability alone does not establish LINE readiness. LINE interfaces are unofficial; OpenChat is experimental and availability depends on upstream changes.
 

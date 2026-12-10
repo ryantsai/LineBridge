@@ -11,7 +11,7 @@ import {resolve} from 'node:path';
 import {imageResult,audioResult} from '../server/media.mjs';
 import {validateTimeRange} from '../public/search-time.js';
 
-export const DATA_COMMANDS = ['discover','version','accounts','chats','read','refresh','search','events','send','send-flex','media','auth'];
+export const DATA_COMMANDS = ['discover','version','accounts','chats','read','refresh','search','events','send','send-flex','receipt','media','auth'];
 const common = ['profile','url','timeout-ms','credential-stdin'];
 const commandOptions = {
   discover:['data-dir'],
@@ -20,6 +20,7 @@ const commandOptions = {
   search:['query','query-file','query-stdin','account','chat','mode','before','limit','start-time','end-time'],
   send:['account','chat','key','text','text-file','stdin','acknowledge-oa-transport'],
   'send-flex':['account','chat','key','payload','payload-file','stdin'],
+  receipt:['account','chat','key','text','text-file','stdin','acknowledge-oa-transport','payload','payload-file'],
   media:['account','chat','message','output'],
   auth:['token-stdin']
 };
@@ -45,6 +46,9 @@ export const HELP = `LineBridge ${VERSION} data client (Node.js 24+, Windows/mac
   linebridge media --account ACCOUNT --chat CHAT --message MESSAGE --output FILE
   linebridge send-flex --account ACCOUNT --chat CHAT --key IDEMPOTENCY_KEY
                        --payload-file JSON_FILE
+  linebridge receipt --account ACCOUNT --chat CHAT --key IDEMPOTENCY_KEY
+                     (--text TEXT | --text-file UTF8_FILE | --stdin
+                      | --payload-file JSON_FILE) [--acknowledge-oa-transport]
   linebridge auth forget [--profile NAME]
 
 Common: --profile NAME (default: default), --url GATEWAY, --timeout-ms 45000,
@@ -71,6 +75,9 @@ Enrollment stores an EXISTING scoped token using OS protection. It does not
 create tokens, expand grants, log in to LINE, or set up a persistent service.
 Sends require explicit user authorization. Unknown delivery exits 8 and must
 be inspected before any further send. See CLI.md for exit codes and examples.
+Receipt looks up your own earlier send without sending: repeat its key, text
+or Flex payload and options. state: accepted, pending, rejected, unknown or
+not_found. unknown has no evidence either way; it never means "not sent".
 Media writes a NEW local PNG/JPEG image or M4A/3GP voice file; it never overwrites
 files, invokes vision or transcribes audio.
 Flex requires acknowledgeTransportSecurity:true in its JSON payload: Flex is not
@@ -79,7 +86,7 @@ Letter Sealed. Personal Talk only; OpenChat Flex is blocked pending verification
 
 function parse(argv) {
   const command=argv[0];
-  if(!DATA_COMMANDS.includes(command))usage('Use discover, version, accounts, chats, read, refresh, search, events, send or auth. See --help.');
+  if(!DATA_COMMANDS.includes(command))usage('Use discover, version, accounts, chats, read, refresh, search, events, send, send-flex, receipt, media or auth. See --help.');
   const allowed=new Set([...(command==='discover'?['timeout-ms']:common),...commandOptions[command],'help']);
   const options=Object.fromEntries([...allowed].map(name=>[name,{type:booleans.has(name)?'boolean':'string'}]));
   let parsed;
@@ -132,6 +139,15 @@ async function inputText(values,names,context,maxBytes) {
   try { return await boundedText(stream,{maxBytes,timeoutMs:context.timeoutMs}); }
   finally { stream.destroy(); }
 }
+async function flexPayload(input) {
+  // Loaded only here: the Flex schema pulls in zod, about half of the CLI's startup.
+  const {flexInput,validateFlex}=await import('../server/flex.mjs');
+  let json;try{json=JSON.parse(input);}catch{usage('Invalid Flex JSON: the payload does not parse.');}
+  // Name the first failing schema path (keys and indexes only, never values).
+  const issue=flexInput.safeParse(json).error?.issues[0];
+  if(issue)usage(`Invalid Flex payload at ${issue.path.reduce((at,key)=>typeof key==='number'?`${at}[${key}]`:at?`${at}.${String(key)}`:String(key),'')||'the top level'}: ${FLEX_ISSUES[issue.code]??'unsupported value'}. Use the documented typed subset and acknowledgeTransportSecurity:true.`);
+  try{return validateFlex(json);}catch{usage('Invalid Flex payload: 30 KB maximum.');}
+}
 async function stdinCredentials(values,context) {
   if(context.stdin.isTTY)usage('Provide credentials through a private stdin pipe, not an interactive terminal.');
   const text=await boundedText(context.stdin,{maxBytes:4096,timeoutMs:context.timeoutMs});
@@ -170,8 +186,8 @@ async function execute(argv,context) {
   if(values['credential-stdin'] && (values.stdin || values['query-stdin']))usage('Credentials and message/query text cannot both consume stdin. Use an enrolled profile or transient environment credentials.');
   if(values['credential-stdin'] && values.profile!==undefined)usage('Choose an enrolled profile or transient credential stdin, not both.');
   const account=values.account===undefined?undefined:identifier(values.account,'account'),chat=values.chat===undefined?undefined:identifier(values.chat,'chat');
-  if(['chats','read','refresh','events','send','send-flex','media'].includes(command) && !account)usage('Supply --account with an explicit account ID.');
-  if(['read','refresh','send','send-flex','media'].includes(command) && !chat)usage('Supply --chat with an explicit chat ID.');
+  if(['chats','read','refresh','events','send','send-flex','receipt','media'].includes(command) && !account)usage('Supply --account with an explicit account ID.');
+  if(['read','refresh','send','send-flex','receipt','media'].includes(command) && !chat)usage('Supply --chat with an explicit chat ID.');
   if(chat && !account)usage('--chat requires --account.');
   const base=account?`/api/v1/accounts/${encodeURIComponent(account)}`:undefined;
   const limit=integer(values.limit,command==='events'?100:30,1,100,'limit');
@@ -209,15 +225,20 @@ async function execute(argv,context) {
   }
   if(command==='send-flex'){
     if(typeof values.key!=='string'||!/^[A-Za-z0-9._:-]{8,128}$/.test(values.key))usage('Supply a valid explicit --key.');
-    const input=await inputText(values,['payload','payload-file','stdin'],context,30000);
-    // Loaded only here: the Flex schema pulls in zod, about half of the CLI's startup.
-    const {flexInput,validateFlex}=await import('../server/flex.mjs');
-    let json,payload;try{json=JSON.parse(input);}catch{usage('Invalid Flex JSON: the payload does not parse.');}
-    // Name the first failing schema path (keys and indexes only, never values).
-    const issue=flexInput.safeParse(json).error?.issues[0];
-    if(issue)usage(`Invalid Flex payload at ${issue.path.reduce((at,key)=>typeof key==='number'?`${at}[${key}]`:at?`${at}.${String(key)}`:String(key),'')||'the top level'}: ${FLEX_ISSUES[issue.code]??'unsupported value'}. Use the documented typed subset and acknowledgeTransportSecurity:true.`);
-    try{payload=validateFlex(json);}catch{usage('Invalid Flex payload: 30 KB maximum.');}
-    request={path:`${base}/chats/${encodeURIComponent(chat)}/flex`,method:'POST',body:payload,key:values.key,send:true};
+    request={path:`${base}/chats/${encodeURIComponent(chat)}/flex`,method:'POST',body:await flexPayload(await inputText(values,['payload','payload-file','stdin'],context,30000)),key:values.key,send:true};
+  }
+  if(command==='receipt'){
+    // A read: never send:true, so a lookup cannot be mistaken for, or turn into, a dispatch.
+    if(typeof values.key!=='string'||!/^[A-Za-z0-9._:-]{8,128}$/.test(values.key))usage('Supply --key with the original send\'s idempotency key.');
+    oneOf(values,['text','text-file','stdin','payload','payload-file']);
+    const flex=values.payload!==undefined||values['payload-file']!==undefined;
+    if(flex&&values['acknowledge-oa-transport'])usage('--acknowledge-oa-transport applies only to text sends.');
+    if(flex)request={path:`${base}/chats/${encodeURIComponent(chat)}/flex/receipt`,method:'POST',body:await flexPayload(await inputText(values,['payload','payload-file','stdin'],context,30000)),key:values.key};
+    else {
+      const text=await inputText(values,['text','text-file','stdin'],context,20000);
+      if(!text.trim() || text.length>5000)usage('Message text needs 1-5000 characters.');
+      request={path:`${base}/chats/${encodeURIComponent(chat)}/messages/receipt`,method:'POST',body:{text,...(values['acknowledge-oa-transport']?{acknowledgeOaTransport:true}:{})},key:values.key};
+    }
   }
   if(command==='media'){
     if(!values.output||/[\x00-\x1f]/.test(values.output))usage('Supply --output with a new local file path.');
