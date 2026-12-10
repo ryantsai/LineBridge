@@ -125,7 +125,7 @@ test('automatic monitoring settings reject invalid, missing, busy, revoked and e
   await f.setup.revoke(f.id);assert.throws(()=>f.setup.updateSettings(f.id,{autoMonitorNewChats:true}),{code:'setup_needs_reset'});
 });
 
-test('automatic discovery follows the refresh interval, resumes on reconnect and retries receiver updates',async t=>{
+test('automatic discovery keeps its own backed-off cadence, resumes on reconnect and retries receiver updates',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.parse('2026-10-05T00:00:00Z')});
   const f=await fixture(t),flush=()=>new Promise(resolve=>setImmediate(resolve)),driver=f.hub.driver(f.id);let polls=0,updates=0;
   const discover=driver.discover.bind(driver);driver.discover=async()=>{polls++;return discover();};
@@ -134,11 +134,11 @@ test('automatic discovery follows the refresh interval, resumes on reconnect and
   driver.rooms.push({id:'future-room',name:'Future room',kind:'openchat'});
   t.mock.timers.tick(0);await flush();assert.equal(polls,1);assert.equal(updates,1);assert.equal(f.store.chat(f.id,'future-room').enabled,1);
   assert.match(f.store.setting(`discovery:${f.id}`).warnings[0],/retry/);
-  t.mock.timers.tick(14999);await flush();assert.equal(polls,1);
+  t.mock.timers.tick(599999);await flush();assert.equal(polls,1,'A failed run backs off from 5 to 10 minutes');
   t.mock.timers.tick(1);await flush();assert.equal(polls,2);assert.equal(updates,2,'A failed update is reconciled on the next discovery');
-  await f.hub.setRefreshSettings({intervalSeconds:3});t.mock.timers.tick(2999);await flush();assert.equal(polls,2);
+  await f.hub.setRefreshSettings({intervalSeconds:3});t.mock.timers.tick(299999);await flush();assert.equal(polls,2,'The message refresh interval does not drive discovery');
   t.mock.timers.tick(1);await flush();assert.equal(polls,3);
-  await f.hub.monitor(f.id,false);t.mock.timers.tick(60000);await flush();assert.equal(polls,3);
+  await f.hub.monitor(f.id,false);t.mock.timers.tick(600000);await flush();assert.equal(polls,3);
   await f.hub.monitor(f.id,true);t.mock.timers.tick(0);await flush();assert.equal(polls,4);
   f.hub.disconnect(f.id);assert.equal(f.hub.runtime.get(f.id).discoveryTimer??null,null);
   await f.hub.connect(f.id);const reconnected=f.hub.driver(f.id);reconnected.rooms.push({id:'offline-room',name:'Joined while offline',kind:'openchat'});

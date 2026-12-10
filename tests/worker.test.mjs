@@ -131,3 +131,31 @@ test('graceful worker drain waits for an accepted synthetic send outcome and doe
   await dispatched;const draining=worker.drain();
   assert.equal((await send).messageId,'synthetic-accepted');await draining;assert.equal(child.exitCode,0);assert.equal(child.signalCode,null);
 });
+
+test('real private pipe keeps U+2028 and U+2029 inside one JSON line in both directions',async t=>{
+  // JSON.stringify leaves both separators raw, but readline ends a line at each.
+  const source=`import {LineDriver} from './server/drivers.mjs';
+    LineDriver.prototype.login=async function(){this.ready=true;return {mid:'synthetic'};};
+    LineDriver.prototype.send=async function(chat,text,options,beforeDispatch){await beforeDispatch();return {messageId:text+'\\u2029echo'};};
+    await import('./protocol/worker.mjs');`;
+  const worker=new ProtocolWorker(null,null,null),child=startSource(t,worker,source);t.after(()=>worker.close());
+  await worker.call('connect',{accountId:'synthetic',account:{device:'IOSIPAD'},storage:{}});
+  const [ls,ps]=[0x2028,0x2029].map(code=>String.fromCharCode(code)),text=`line${ls}separator${ps}paragraph`,params={accountId:'synthetic',chat:{id:'synthetic',kind:'group'},text};
+  assert.equal((await worker.call('send',params,5000,undefined,()=>{})).messageId,`${text}${ps}echo`);
+  assert.equal((await worker.call('send',{...params,text:'plain'},5000,undefined,()=>{})).messageId,`plain${ps}echo`);
+  assert.equal(child.exitCode,null);assert.equal(worker.child,child);
+});
+
+test('a superseded driver stub cannot unregister or disconnect a newer session',async t=>{
+  const source=`import {LineDriver} from './server/drivers.mjs';
+    LineDriver.prototype.login=async function(){this.ready=true;return {mid:'synthetic'};};
+    LineDriver.prototype.read=async function(){return {tag:this.account.tag};};
+    await import('./protocol/worker.mjs');`;
+  const store=new Store(':memory:'),worker=new ProtocolWorker(store,new Vault(randomBytes(32),'test'),()=>{});startSource(t,worker,source);t.after(()=>{worker.close();store.close();});
+  const id='synthetic',older={},newer={},probe=()=>worker.call('monitor_update',{accountId:id,chats:[]});
+  const first=worker.driver({id,device:'IOSIPAD',tag:'first'},older);await first.login(false);
+  const second=worker.driver({id,device:'IOSIPAD',tag:'second'},newer);await second.login(false);
+  first.stop();assert.equal(worker.events.get(id),newer,'a stale stop keeps the newer event handlers');
+  assert.deepEqual(await probe(),{ok:true});assert.equal((await worker.call('read',{accountId:id})).tag,'second');
+  second.stop();assert.equal(worker.events.has(id),false);await assert.rejects(probe(),{code:'account_disconnected'});
+});

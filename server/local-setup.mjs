@@ -40,7 +40,11 @@ export class LocalSetup {
   validate(id,data){
     this.hub.record(id);this.hub.driver(id);this.usable();
     if(new Set(data.chatIds).size!==data.chatIds.length)fail(400,'duplicate_chat','Choose each chat once.');
-    for(const chatId of data.chatIds)if(!this.hub.store.chat(id,chatId))fail(409,'selection_changed','The chat selection changed. Review it again.');
+    for(const chatId of data.chatIds){
+      const chat=this.hub.store.chat(id,chatId);if(!chat)fail(409,'selection_changed','The chat selection changed. Review it again.');
+      // Designating a chosen chat is the shared gate Chat access checks: it must not also widen another client.
+      const conflict=!chat.enabled&&this.hub.designationConflict(id,chatId,this.record(id)?.tokenId);if(conflict)fail(409,conflict.code,conflict.message);
+    }
   }
   async owns(record){
     const value=await this.credentials.get(record.profile),token=this.hub.store.token(record.tokenId);

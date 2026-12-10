@@ -2,6 +2,7 @@ import {normalizeMessage} from '../server/drivers.mjs';
 import timers from 'node:timers/promises';
 import {TALK_POLL_TIMEOUT_MS,DEFAULT_REFRESH_INTERVAL_SECONDS,TALK_REARM_MS,TALK_IDLE_EXPIRY_MIN_MS,talkRearmDelayMs,monitorRetryMs} from '../server/monitor-policy.mjs';
 import {rpcDiagnostic} from '../server/rpc-transport.mjs';
+import {accountDiagnostic} from '../server/account-health.mjs';
 import {SquareSync} from './square-sync.mjs';
 export {SQUARE_BASELINE_PAGE_DELAY_MS,SQUARE_BASELINE_MAX_PAGES,SQUARE_BASELINE_BURST_MS} from './square-sync.mjs';
 
@@ -31,6 +32,19 @@ export function pollDiagnostic(error,stage,elapsedMs,pollTimeoutMs,retryInMs){
   const httpFailed=transport.httpStatus!==undefined&&(transport.httpStatus<200||transport.httpStatus>=300);
   const kind=stage==='checkpoint'?'storage':stage==='capture'?'capture':errorName==='TimeoutError'?'timeout':errorName==='AbortError'||errorName==='ClientClosed'?'cancelled':networkCodes.has(code)?'network':transport.httpStatus===429?'rate_limit':httpFailed?'http':transport.responseParse||errorName==='RequestError'?'protocol':'unknown';
   return {kind,stage,errorName,...(code?{code}:{}),elapsedMs,pollTimeoutMs,retryInMs,...transport};
+}
+const permanentDecrypt=new Set(['NoE2EEKey','No E2EEKey','Not support E2EE']);
+const transientCodes=new Set(['EXCESSIVE_ACCESS','SERVER_BUSY','INTERNAL_ERROR','SYSTEM_ERROR','DB_FAILED','MAINTENANCE_ERROR','CONGESTION_CONTROL','SHOULD_RETRY','MUST_REFRESH_V3_TOKEN']);
+// Missing or unsupported keys, crypto/authentication-tag failures and SDK type
+// errors are permanent. Timeouts, cancellation, network (fetch TypeError with a
+// cause), throttling, 5xx, auth refresh and storage-ACK failures may succeed later.
+export function transientDecryptError(error){
+  if(!error||typeof error!=='object'||permanentDecrypt.has(error.name))return false;
+  const meta=rpcDiagnostic(error),code=error.data?.errorCode??error.data?.code;
+  return ['TimeoutError','AbortError','ClientClosed','RefreshError'].includes(error.name)||networkCodes.has(error.code??error.cause?.code)||
+    error.name==='TypeError'&&error.cause instanceof Error||error.message==='vault_write_failed'||
+    meta.httpStatus===429||meta.httpStatus>=500||meta.retryAfterMs!==undefined||
+    error.name==='RequestError'&&(transientCodes.has(code)||accountDiagnostic(error).kind==='auth');
 }
 
 // Bounded polling avoids the library's unhandled push-loop failures. There are
@@ -94,8 +108,15 @@ export class LiveMonitor {
           const raw=operation.message,chatId=talkChatId(raw,this.driver.client.profile.mid);
           if(!this.active||!this.allowed.has(chatId))continue;
           let message;
-          stage='decrypt';try{message=normalizeMessage(await this.request(signal,()=>this.driver.decryptMessage?this.driver.decryptMessage(raw):this.driver.client.e2ee.decryptE2EEMessage(raw)));}
-          catch{message=normalizeMessage({...raw,text:''},{unavailableReason:'E2EE decryption failed; this message was not exposed.'});}
+          stage='decrypt';try{message=normalizeMessage(await this.request(signal,()=>this.driver.decryptMessage?this.driver.decryptMessage(raw):this.driver.client.e2ee.decryptE2EEMessage(raw)));if(this.decryptRetry?.id===String(raw.id))this.decryptRetry=null;}
+          catch(error){
+            // A transient key lookup or storage ACK failure retries this batch from
+            // the durable cursor. Only a permanent failure, or the third consecutive
+            // transient one for this message, is archived as an unreadable placeholder.
+            const attempts=this.decryptRetry?.id===String(raw.id)?this.decryptRetry.attempts+1:1;
+            if(transientDecryptError(error)&&attempts<3){this.decryptRetry={id:String(raw.id),attempts};throw error;}
+            this.decryptRetry=null;message=normalizeMessage({...raw,text:''},{unavailableReason:'E2EE decryption failed; this message was not exposed.'});
+          }
           if(this.active&&this.allowed.has(chatId)&&message.id){
             stage='resolve_names';if(this.driver.resolveMessageNames)[message]=await this.request(signal,()=>this.driver.resolveMessageNames(this.allowed.get(chatId),[message]));
             stage='capture';if(this.active&&this.allowed.has(chatId))await this.capture(chatId,message);

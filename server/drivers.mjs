@@ -11,7 +11,7 @@ import {officialAccountCapability,OA_NOTICE} from './official-account.mjs';
 import {prepareText} from './send-preparation.mjs';
 import {dispatchText} from './send-dispatch.mjs';
 import {guardRpcTransport} from './rpc-transport.mjs';
-import {existingKeyE2EE} from './encryption-policy.mjs';
+import {e2eeView,existingKeyE2EE} from './encryption-policy.mjs';
 
 export function discoveryErrorCode(error) {
   const code=error?.data?.errorCode ?? error?.data?.code ?? error?.code;
@@ -202,7 +202,7 @@ export class LineDriver {
       // The SDK may register a missing group key from its read helper. Shadow
       // registration on a request-local E2EE object; media reads must never enroll
       // keys or mutate the shared client's encryption behavior.
-      const readE2ee=Object.create(this.client.e2ee);
+      const readE2ee=e2eeView(this.client);
       readE2ee.tryRegisterE2EEGroupKey=readE2ee.registerE2EEKeyPair=()=>fail(409,'media_key_unavailable','An existing decryption key is required; media reads never register keys.');
       readE2ee.decryptByKeyMaterial=(bytes,key)=>decryptAuthenticatedMedia(readE2ee,bytes,key);
       const obs=new this.client.obs.constructor({authToken:this.client.authToken,request:this.client.request,e2ee:readE2ee,fetch:async(info,init)=>{

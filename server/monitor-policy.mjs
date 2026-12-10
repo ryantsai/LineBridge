@@ -13,6 +13,11 @@ export const MIN_REFRESH_INTERVAL_SECONDS=3;
 export const MAX_REFRESH_INTERVAL_SECONDS=3600;
 export const SQUARE_CONCURRENCY=2;
 export const SQUARE_RECONCILE_MS=300000;
+// Automatic chat discovery enumerates every chat and contact, so it keeps its own
+// slow cadence (independent of message refresh) and backs off after failures.
+export const AUTOMATIC_DISCOVERY_INTERVAL_MS=300000;
+export const AUTOMATIC_DISCOVERY_MAX_MS=3600000;
+export function automaticDiscoveryDelayMs(failures=0){return Math.min(AUTOMATIC_DISCOVERY_MAX_MS,AUTOMATIC_DISCOVERY_INTERVAL_MS*2**Math.min(Math.max(0,failures),4));}
 
 // Positive bounded jitter avoids synchronized account retries; never retry before
 // a server's bounded Retry-After. No delay here implies an upstream quota claim.

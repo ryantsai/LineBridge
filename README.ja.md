@@ -8,7 +8,7 @@
 
 ## 既存のローカル AI アクセスを検出する
 
-**AI エージェントは、ユーザーが LINE のペアリングと権限確認を済ませたら、自分で既存の設定を検出してください。ウィザードの引き継ぎ文、プロファイル名、監視チャット一覧のコピーをユーザーに求める必要はありません。** 同じ OS ユーザーで既存のインストールを使います。以下の `CLI_COMMAND` は Windows の `.\linebridge.cmd`、macOS／Linux の `./linebridge`、またはその絶対パスです。Node 24+ と依存パッケージを準備済みのソース環境では `node bin/linebridge.mjs` を使えます。
+**AI エージェントは、ユーザーが LINE のペアリングと権限確認を済ませたら、自分で既存の設定を検出してください。ウィザードの引き継ぎ文、プロファイル名、監視チャット一覧のコピーをユーザーに求める必要はありません。** 同じ OS ユーザーで既存のインストールを使います。以下の `CLI_COMMAND` は Windows の `.\linebridge.cmd`、macOS／Linux の `./linebridge`、またはその絶対パスです。Windows では、AI エージェントは `linebridge.cmd` ではなく `discover` が返す `cli.node` と `cli.script` を直接実行してください（PowerShell：`& 'NODE' 'SCRIPT'`）。cmd.exe による引数の書き換えを防げます。Node 24+ と依存パッケージを準備済みのソース環境では `node bin/linebridge.mjs` を使えます。
 
 ```sh
 CLI_COMMAND status
@@ -154,7 +154,7 @@ node bin/linebridge.mjs status   # status: running を確認
 3. 上記の `discover` で既存の CLI パスとプロファイルを取得します。ウィザードの接続説明は任意の補助手段です。**完全な CLI 実行方法と指定通りの `--profile`**を使い、パス、引用符、PowerShell の `&` を保持します。名前を推測したり、API キーのラベル、`default`、他のプロファイルと混同したりしません。
 4. プロファイルは Windows DPAPI、macOS Keychain、または Linux Secret Service（`/usr/bin/secret-tool`）に自動保存されます。ストレージが利用不可／ロック中の場合はユーザーに対処してもらい、平文に切り替えたり秘密をチャットにコピーしたりしません。[認証要件と手動手順](CLI.md#credentials)を参照してください。
 
-ウィザードのチャット一覧は名前・種類・ID で検索でき、絞り込み中も選択を保持します。「自動加入新聊天室」（新しいチャットの自動追加）を選択して確認すると、監視中は設定した更新間隔で新しい個人チャット・グループ・OpenChat を探索し、ローカルプロファイルの読み取り + 送信権限に追加して新着メッセージを保存します。既存の未選択チャットは追加しません。監視停止、切断、権限の失効／期限切れ後は自動追加を停止します。
+ウィザードのチャット一覧は名前・種類・ID で検索でき、絞り込み中も選択を保持します。「自動加入新聊天室」（新しいチャットの自動追加）を選択して確認すると、監視中は 5 分ごと（失敗時は最大 60 分まで延長）に新しい個人チャット・グループ・OpenChat を探索し、ローカルプロファイルの読み取り + 送信権限に追加して新着メッセージを保存します。既存の未選択チャットは追加しません。他の AI クライアントやトークン不要のローカルアクセスにも開放されてしまう新しいチャットは警告付きで追加せず、自動追加は 1,000 件までです。監視停止、切断、権限の失効／期限切れ後は自動追加を停止します。
 
 監視対象、read/send grant、保護されたローカル profile は別の設定です。有効なローカル AI 設定ではチャットの AI スイッチが監視と managed grant を同期します。v0.7.7 以降は設定ウィザードの **更新範圍 / Update Scope** で追加・削除を確認でき、profile・token・有効期限は維持されます。範囲変更だけのために無効化・再登録しないでください。有効期限は延長されません。資格情報がロック・失効・期限切れの場合は表示された利用者操作が必要です。手動・リモート grant は別途確認します。[詳細](CONNECTIONS.md#chat-toggles-and-managed-local-ai-access)。`auth forget` はローカル profile のみを削除し、token を失効させません。
 
@@ -169,15 +169,16 @@ CLI_COMMAND accounts --profile PROFILE_NAME
 CLI_COMMAND chats --profile PROFILE_NAME --account ACCOUNT_ID
 CLI_COMMAND read --profile PROFILE_NAME --account ACCOUNT_ID --chat CHAT_ID --limit 30
 CLI_COMMAND refresh --profile PROFILE_NAME --account ACCOUNT_ID --chat CHAT_ID --limit 30
-CLI_COMMAND search --profile PROFILE_NAME --account ACCOUNT_ID --chat CHAT_ID --query "SEARCH_TEXT" --mode all --limit 30
-CLI_COMMAND events --profile PROFILE_NAME --account ACCOUNT_ID --after 0 --limit 100
+CLI_COMMAND search --profile PROFILE_NAME --account ACCOUNT_ID --chat CHAT_ID --query-file QUERY_UTF8_FILE --mode all --limit 30
+CLI_COMMAND events --profile PROFILE_NAME --account ACCOUNT_ID --after AFTER --limit 100
 ```
 
+- **自由入力テキスト：**検索語、メッセージ本文、Flex の内容は `--query-file`、`--text-file`、`--payload-file` または標準入力で渡し、コマンドライン引数には入れません。Windows の `linebridge.cmd` 経由では cmd.exe が引数内の `%VAR%` を展開し、引用符を削除し、`&` で連結したコマンドを実行することがあります。discovery が返す `cli.node` と `cli.script` を直接呼び出せばこの層を回避できます。
 - **実際の受信を確認：**アカウントの `connected`／`accountHealth` はアカウント検証だけを示します。別途 `monitor.enabled`、`monitor.health` と、**すべての** `monitor.streams` の `health`、`lastAttemptAt`、`lastSuccessAt` を確認します。新鮮さはサーバーの `monitor.checkedAt` と `staleAfterMs` で判断し、現在のしきい値は更新間隔 + 60,000 ms（新規の既定 75,000 ms。保存済み設定は維持）です。成功時刻はメッセージ／カーソルの永続保存・確認後に更新し、空のポーリングも成功できます。HTTP 200、終了コード 0、1 つの正常ストリーム、サンドボックスだけでは全 LINE 受信の正常性を証明しません。[健全性と問題の調査](CLI.md#receiver-health)を参照してください。
 - **自動／即時更新：**OpenChat はアカウント単位のイベント取得を既定 15 秒（±20% のジッター）で行い、指定されたルームだけを補完取得します。画面更新も既定 15 秒です。「監控」ページの更新間隔は 3～3600 秒で、保存済み設定は維持します。60 秒から変更する場合は 15 を保存してください。Talk は永続保存の確認後 250 ms で再開し、連続した即時空応答では最大 5 秒まで待機します。180 秒の通信期限と健全性は別で、待機だけでは成功になりません。`refresh` は既読通知やカーソルリセットなしで指定チャットを取得し、失敗をキャッシュで隠しません。集中取得でも総リクエスト数が増える場合があります。[同期と移行の詳細](CLI.md#central-openchat-sync-and-recovery)を参照してください。
 - **デバッグログ：**「紀錄」（記録）ページで「除錯紀錄」を有効にすると、画面更新、LINE ポーリング、アカウント検証、メッセージの即時更新ごとに状態・所要時間・エラー種別を記録します。既定はオフで、設定は再起動後も保持されます。無効にすると新しいデバッグ記録を停止します。メッセージ本文や認証情報は記録しません。活動ログは最新 2,000 件を保持し、画面には最新 80 件を表示します。
 - **有限の読み取り：**`read`／`refresh` は 1 ページ最大 100 件です。Talk は最近のメッセージ、OpenChat は返されたカーソルによる有限ページに対応します。`coverage`、`upstreamError`、ローカルの代替データを確認し、全履歴、全チャット、LINE 固有の「未読」を取得したと主張しません。
-- **検索／イベントのページ分割：**検索は保存済みで復号可能なテキストだけで、添付内容や未取得のメッセージは対象外です。`hasMore: true` の間は検索／フィルターを維持し、`nextBefore` を `NEXT_BEFORE` として `--before NEXT_BEFORE` で続けます。**結果が空のページでも続行します。**`events` の `cursor` を保存し、次回の `--after EVENTS_CURSOR` に使います。これらは継続ポーリングや AI のスケジュールを作成しません。[ページ分割と終了コード](CLI.md#commands-and-pagination)、[検索制限](SEARCH.md)を参照してください。
+- **検索／イベントのページ分割：**検索は保存済みで復号可能なテキストだけで、添付内容や未取得のメッセージは対象外です。`hasMore: true` の間は検索／フィルターを維持し、`nextBefore` を `NEXT_BEFORE` として `--before NEXT_BEFORE` で続けます。**結果が空のページでも続行します。**`events` の `cursor` を保存し、次回の `--after EVENTS_CURSOR` に使います。最近のイベントを取得するときは、最初の `AFTER` を `accounts[].monitor.lastSequence` から必要な件数を引いた値（最小 0）にし、0 からページをたどらないでください。これらは継続ポーリングや AI のスケジュールを作成しません。[ページ分割と終了コード](CLI.md#commands-and-pagination)、[検索制限](SEARCH.md)を参照してください。
 
 データコマンドは JSON を標準出力に返し、非公開チャットが含まれる場合があります。MCP はゲートウェイ `/mcp` のステートレスな Streamable HTTP、HTTP は `/api/v1` を使用します。同じ Windows／Mac／Linux 上では `linebridge codex preview` → `install` でプロジェクト／ユーザー範囲を明示し、確認した設定を登録できます。`linebridge mcp` stdio アダプターは既存の保護されたプロファイルを使用し、トークンをコピーせず、既定では読み取りツールのみを公開します。`verify` とプレビュー確認付きの `uninstall` も利用できます。[Codex の設定・検証・削除](CODEX.md)。クラウド Dot への直接 MCP 接続を登録する機能ではありません。リモートには HTTPS、狭い範囲で有効期限付きのトークン、必要なら Cloudflare Access 認証情報を使用します。ローカルウィザードのプロファイルはトンネルでは使えません。[MCP クライアント設定とホストの制限](CONNECTIONS.md#mcp-client-setup)、[OpenAPI](openapi.json)を参照してください。
 

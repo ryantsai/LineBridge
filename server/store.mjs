@@ -20,6 +20,8 @@ export class Store {
     if(!this.db.prepare('PRAGMA table_info(audit)').all().some(column=>column.name==='details'))this.db.exec('ALTER TABLE audit ADD COLUMN details TEXT');
     if(!this.db.prepare('PRAGMA table_info(messages)').all().some(column=>column.name==='message_time'))this.db.exec('ALTER TABLE messages ADD COLUMN message_time INTEGER');
     this.db.exec('CREATE INDEX IF NOT EXISTS messages_time ON messages(account_id,message_time,seq)');
+    // Entries are (account_id, rowid=seq): account polls walk in sequence order and status counts stay index-only.
+    this.db.exec('CREATE INDEX IF NOT EXISTS messages_account ON messages(account_id)');
     // A process crash after dispatch leaves an unknown outcome; never resend it automatically.
     this.db.prepare("UPDATE sends SET state='unknown' WHERE state='pending'").run();
   }
@@ -40,7 +42,9 @@ export class Store {
   chats(id) { return this.db.prepare('SELECT * FROM chats WHERE account_id=? ORDER BY name').all(id); }
   chat(account,id) { return this.db.prepare('SELECT * FROM chats WHERE account_id=? AND id=?').get(account,id); }
   putChat(account,chat) { this.db.prepare('INSERT INTO chats(account_id,id,name,kind) VALUES(?,?,?,?) ON CONFLICT(account_id,id) DO UPDATE SET name=excluded.name,kind=excluded.kind').run(account,chat.id,chat.name,chat.kind); }
-  designate(account,id,enabled) { this.db.prepare('UPDATE chats SET enabled=? WHERE account_id=? AND id=?').run(enabled ? 1 : 0,account,id);this.setSetting(`chatScopeRevision:${account}`,this.setting(`chatScopeRevision:${account}`,0)+1); }
+  // Undesignating a room drops its checkpoint so a later re-selection, even while
+  // disconnected or across a restart, starts from a fresh baseline.
+  designate(account,id,enabled) { this.db.prepare('UPDATE chats SET enabled=? WHERE account_id=? AND id=?').run(enabled ? 1 : 0,account,id);if(!enabled)this.deleteSecret(account,`monitor.square:${id}`);this.setSetting(`chatScopeRevision:${account}`,this.setting(`chatScopeRevision:${account}`,0)+1); }
   addToken(name,hash,grants,days) {
     const id = randomUUID(), at = new Date();
     this.db.prepare('INSERT INTO tokens(id,name,hash,grants,created_at,expires_at) VALUES(?,?,?,?,?,?)').run(id,name,hash,JSON.stringify(grants),at.toISOString(),new Date(+at+days*86400000).toISOString());

@@ -1,6 +1,6 @@
-@evex/linejs 3.4.2 and @evex/linejs-types 3.4.2 (MIT)
-Official JSR packages, https://github.com/evex-dev/linejs/tree/v3.4.2
-The JSR npm archives omit the workspace-root license; it is reproduced here.
+@evex/linejs 3.6.13 (npm @evex-dev/linejs) and @evex-dev/linejs-types 3.6.13 (MIT)
+https://github.com/evex-dev/linejs/tree/v3.6.13
+Retained here for the protocol worker; the npm archives also ship this license.
 
 MIT License
 
@@ -24,7 +24,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-thrift 0.24.0 (Apache-2.0; retained notices for existing protocol code)
+thrift 0.25.0 (Apache-2.0; retained notices for existing protocol code)
 https://github.com/apache/thrift.git
 
                                  Apache License
@@ -238,13 +238,6 @@ code for the these subcomponents is subject to the terms and
 conditions of the following licenses.
 
 --------------------------------------------------
-Portions of the following files are licensed under the MIT License:
-
-  lib/erl/src/Makefile.am
-
-Please see doc/otp-base-license.txt for the full terms of this license.
-
---------------------------------------------------
 For the aclocal/ax_boost_base.m4 and contrib/fb303/aclocal/ax_boost_base.m4 components:
 
 #   Copyright (c) 2007 Thomas Porschberg <thomas@randspringer.de>
@@ -370,7 +363,7 @@ THE SOFTWARE.
 
 ====================
 
-uuid 14.0.2 (MIT)
+uuid 11.1.1 (MIT)
 https://github.com/uuidjs/uuid.git
 The MIT License (MIT)
 
@@ -385,7 +378,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ====================
 
-ws 8.22.0 (MIT)
+ws 8.23.2 (MIT)
 git+https://github.com/websockets/ws.git
 Copyright (c) 2011 Einar Otto Stangvik <einaros@gmail.com>
 Copyright (c) 2013 Arnout Kazemier and contributors
@@ -612,7 +605,7 @@ THE SOFTWARE.
 
 ====================
 
-@noble/ciphers 2.4.0 (MIT)
+@noble/ciphers 2.5.0 (MIT)
 git+https://github.com/paulmillr/noble-ciphers.git
 The MIT License (MIT)
 
@@ -639,7 +632,7 @@ THE SOFTWARE.
 
 ====================
 
-undici 8.11.2 (MIT)
+undici 8.14.1 (MIT)
 git+https://github.com/nodejs/undici.git
 MIT License
 

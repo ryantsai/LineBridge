@@ -86,7 +86,7 @@ try{
   await copyFile(archive,join(extracted,'bundle.archive'));
   execFileSync('tar',['-xf','bundle.archive'],{cwd:extracted,windowsHide:true,stdio:'pipe'});
   const bundle=join(extracted,info.directory);bin=join(bundle,plan.launcher);
-  assert.match(await readFile(join(bundle,'app/third-party-notices.txt'),'utf8'),/=== thrift 0\.23\.0 \(/,'The portable bundle must include patched Thrift');
+  assert.match(await readFile(join(bundle,'app/third-party-notices.txt'),'utf8'),/=== thrift 0\.(?:2[3-9]|[3-9]\d)\.\d+ \(/,'The portable bundle must include patched Thrift (0.23.0 or later)');
   const bundleInfo=JSON.parse(await readFile(join(bundle,'bundle-info.json'),'utf8'));
   for(const key of ['version','platform','architecture','directory','launcher','tray','nodeVersion'])assert.equal(bundleInfo[key],info[key]);
   const node=join(bundle,'runtime',plan.nodeName),nodeInfo=JSON.parse(await readFile(join(bundle,'runtime/node-source.json'),'utf8'));

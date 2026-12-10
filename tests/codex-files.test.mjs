@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,readFile,readdir,rename} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {codexFileOps} from '../client/codex-files.mjs';
@@ -21,12 +22,43 @@ test('Windows native boundary uses private Unicode-safe paths, checks custom pro
   const calls=[],file='C:\\synthetic\\私人 $(`literal`)\\config.toml',temporary='C:\\synthetic\\empty.tmp';
   const ops=codexFileOps({platform:'win32',env:{SystemRoot:'C:\\Windows'},run:async(command,args,{input})=>{
     const data=JSON.parse(Buffer.from(input,'base64').toString('utf8'));calls.push(data);
-    assert.equal(data.file,file);assert.ok(!args.join(' ').includes(file));assert.match(args.at(-1),/AreAccessRulesProtected/);assert.match(args.at(-1),/IsInherited/);assert.match(args.at(-1),/Get-Acl -LiteralPath \$i\.file -Audit/);assert.match(args.at(-1),/AreAuditRulesProtected/);assert.match(args.at(-1),/\$descriptor -match 'S:'/);assert.match(args.at(-1),/File\]::Replace\(\$i\.temporary,\$i\.file,\$null,\$false\)/);
+    assert.equal(data.file,file);assert.ok(!args.join(' ').includes(file));assert.match(args.at(-1),/AreAccessRulesProtected/);assert.match(args.at(-1),/IsInherited/);assert.match(args.at(-1),/Get-Acl -LiteralPath \$i\.file;/);
+    // Standard users cannot read audit entries (SeSecurityPrivilege); PowerShell would pass $null as "".
+    assert.doesNotMatch(args.at(-1),/-Audit/);assert.match(args.at(-1),/File\]::Replace\(\$i\.temporary,\$i\.file,\[NullString\]::Value,\$false\)/);
     return {code:0,stdout:data.op==='inspect' ? '{"attributes":32,"descriptor":"synthetic-private-SDDL"}' : ''};
   }});
   const metadata=await ops.inspect(file);await ops.prepare(file,temporary,metadata);await ops.replace(temporary,file,metadata);
   assert.deepEqual(calls.map(c=>c.op),['inspect','prepare','replace']);assert.equal(calls[1].descriptor,'synthetic-private-SDDL');assert.match(metadata.signature,/^[a-f0-9]{64}$/);
   for(const code of [1,2])await assert.rejects(codexFileOps({platform:'win32',run:async()=>({code,stdout:'private-native-error'})}).inspect(file),e=>e.code==='codex_metadata_unsupported'&&!e.message.includes('private-native-error'));
+});
+test('Linux gets an explicit unsupported-platform answer before preview, not an ACL refusal',async t=>{
+  const ops=codexFileOps({platform:'linux',run:()=>assert.fail('No native helper on Linux')});
+  assert.throws(()=>ops.supported(),{code:'codex_platform_unsupported'});await assert.rejects(ops.inspect('/synthetic/config.toml'),{code:'codex_platform_unsupported'});
+  for(const existing of [false,true]){
+    const f=await fixture(t,ops,{existing}),preview=await f.cli(['preview',...f.args]);
+    assert.equal(preview.code,6);assert.equal(preview.json.error,'codex_platform_unsupported');assert.match(preview.json.message,/Windows and macOS only/);
+    assert.deepEqual(await readdir(join(f.directory,'.codex')),existing?['config.toml']:[]);
+  }
+});
+// Real PowerShell helper on disposable files: inspection must work without audit
+// privilege and replacement must really happen. Elevated tokens (CI runners) can
+// assign new files to Administrators, which the owner check correctly refuses.
+const elevated=process.platform==='win32'&&/S-1-16-(12288|16384)\b/.test(execFileSync(join(process.env.SystemRoot||'C:\\Windows','System32','whoami.exe'),['/groups'],{encoding:'utf8',windowsHide:true}));
+test('Windows native helper inspects, protects and replaces an ordinary config through the public commands',{skip:process.platform!=='win32'?'Windows only':elevated&&'elevated token'},async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'linebridge-codex-native-'));t.after(()=>removeClientFixture(directory));
+  const file=join(directory,'config.toml'),temporary=join(directory,'candidate.tmp'),ops=codexFileOps();
+  await writeFile(file,'model="synthetic-original"\n');await writeFile(temporary,'');
+  const metadata=await ops.inspect(file);assert.equal(metadata.kind,'win32');
+  await ops.prepare(file,temporary,metadata);await writeFile(temporary,'model="synthetic-replaced"\n');await ops.replace(temporary,file,metadata);
+  assert.equal(await readFile(file,'utf8'),'model="synthetic-replaced"\n');assert.deepEqual(await readdir(directory),['config.toml']);
+  for(const existing of [true,false]){
+    const f=await fixture(t,ops,{existing}),scope=['--scope','project','--project',f.directory];
+    const preview=await f.cli(['preview',...f.args]);assert.equal(preview.code,0,preview.stdout);
+    const installed=await f.cli(['install',...f.args,'--consent',preview.json.consent]);assert.equal(installed.code,0,installed.stdout);
+    assert.equal((await f.cli(['verify',...scope])).json.configured,true);
+    const removal=await f.cli(['preview','--action','uninstall',...scope]),removed=await f.cli(['uninstall',...scope,'--consent',removal.json.consent]);assert.equal(removed.code,0,removed.stdout);
+    assert.equal(await readFile(f.file,'utf8'),existing?'model="synthetic-original"\n':'');assert.deepEqual(await readdir(join(f.directory,'.codex')),['config.toml']);
+  }
 });
 async function fixture(t,fileOps,{existing=true}={}) {
   const directory=await mkdtemp(join(tmpdir(),'linebridge-codex-metadata-'));t.after(()=>removeClientFixture(directory));

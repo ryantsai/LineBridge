@@ -56,6 +56,9 @@
           "200": {
             "description": "Successful result"
           },
+          "400": {
+            "description": "Invalid input; field names the first invalid field when known"
+          },
           "401": {
             "description": "Authentication required"
           },
@@ -66,7 +69,10 @@
             "description": "Disconnected account, conflicting key or unknown send outcome"
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "description": "Rate limit exceeded; retry after the Retry-After header (seconds)"
+          },
+          "500": {
+            "description": "Unexpected internal error; nothing was retried"
           },
           "502": {
             "description": "Upstream error or unknown delivery"
@@ -1216,6 +1222,9 @@
           "200": {
             "description": "Successful result"
           },
+          "400": {
+            "description": "Invalid input; field names the first invalid field when known"
+          },
           "401": {
             "description": "Authentication required"
           },
@@ -1226,7 +1235,10 @@
             "description": "Disconnected account, conflicting key or unknown send outcome"
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "description": "Rate limit exceeded; retry after the Retry-After header (seconds)"
+          },
+          "500": {
+            "description": "Unexpected internal error; nothing was retried"
           },
           "502": {
             "description": "Upstream error or unknown delivery"
@@ -1264,6 +1276,9 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid input; field names the first invalid field when known"
+          },
           "401": {
             "description": "Authentication required"
           },
@@ -1274,7 +1289,10 @@
             "description": "Disconnected account, conflicting key or unknown send outcome"
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "description": "Rate limit exceeded; retry after the Retry-After header (seconds)"
+          },
+          "500": {
+            "description": "Unexpected internal error; nothing was retried"
           },
           "502": {
             "description": "Upstream error or unknown delivery"
@@ -1364,6 +1382,9 @@
           "200": {
             "description": "Successful result"
           },
+          "400": {
+            "description": "Invalid input; field names the first invalid field when known"
+          },
           "401": {
             "description": "Authentication required"
           },
@@ -1374,7 +1395,10 @@
             "description": "Disconnected account, conflicting key or unknown send outcome"
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "description": "Rate limit exceeded; retry after the Retry-After header (seconds)"
+          },
+          "500": {
+            "description": "Unexpected internal error; nothing was retried"
           },
           "502": {
             "description": "Upstream error or unknown delivery"
@@ -1391,6 +1415,9 @@
           "200": {
             "description": "Successful result"
           },
+          "400": {
+            "description": "Invalid input; field names the first invalid field when known"
+          },
           "401": {
             "description": "Authentication required"
           },
@@ -1401,7 +1428,10 @@
             "description": "Disconnected account, conflicting key or unknown send outcome"
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "description": "Rate limit exceeded; retry after the Retry-After header (seconds)"
+          },
+          "500": {
+            "description": "Unexpected internal error; nothing was retried"
           },
           "502": {
             "description": "Upstream error or unknown delivery"
@@ -1418,6 +1448,9 @@
           "200": {
             "description": "Successful result"
           },
+          "400": {
+            "description": "Invalid input; field names the first invalid field when known"
+          },
           "401": {
             "description": "Authentication required"
           },
@@ -1428,7 +1461,10 @@
             "description": "Disconnected account, conflicting key or unknown send outcome"
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "description": "Rate limit exceeded; retry after the Retry-After header (seconds)"
+          },
+          "500": {
+            "description": "Unexpected internal error; nothing was retried"
           },
           "502": {
             "description": "Upstream error or unknown delivery"
@@ -1448,11 +1484,36 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 150
+            },
+            "description": "Case-insensitive substring of the chat name."
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "direct",
+                "group",
+                "openchat"
+              ]
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Successful result"
+          },
+          "400": {
+            "description": "Invalid input; field names the first invalid field when known"
           },
           "401": {
             "description": "Authentication required"
@@ -1464,7 +1525,10 @@
             "description": "Disconnected account, conflicting key or unknown send outcome"
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "description": "Rate limit exceeded; retry after the Retry-After header (seconds)"
+          },
+          "500": {
+            "description": "Unexpected internal error; nothing was retried"
           },
           "502": {
             "description": "Upstream error or unknown delivery"
@@ -1510,6 +1574,9 @@
           "200": {
             "description": "Successful result"
           },
+          "400": {
+            "description": "Invalid input; field names the first invalid field when known"
+          },
           "401": {
             "description": "Authentication required"
           },
@@ -1520,7 +1587,10 @@
             "description": "Disconnected account, conflicting key or unknown send outcome"
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "description": "Rate limit exceeded; retry after the Retry-After header (seconds)"
+          },
+          "500": {
+            "description": "Unexpected internal error; nothing was retried"
           },
           "502": {
             "description": "Upstream error or unknown delivery"
@@ -1583,6 +1653,9 @@
           "200": {
             "description": "Successful result"
           },
+          "400": {
+            "description": "Invalid input; field names the first invalid field when known"
+          },
           "401": {
             "description": "Authentication required"
           },
@@ -1593,7 +1666,10 @@
             "description": "Disconnected account, conflicting key or unknown send outcome"
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "description": "Rate limit exceeded; retry after the Retry-After header (seconds)"
+          },
+          "500": {
+            "description": "Unexpected internal error; nothing was retried"
           },
           "502": {
             "description": "Upstream error or unknown delivery"
@@ -1662,6 +1738,9 @@
           "200": {
             "description": "Successful result"
           },
+          "400": {
+            "description": "Invalid input; field names the first invalid field when known"
+          },
           "401": {
             "description": "Authentication required"
           },
@@ -1672,7 +1751,10 @@
             "description": "Disconnected account, conflicting key or unknown send outcome"
           },
           "429": {
-            "description": "Rate limit exceeded"
+            "description": "Rate limit exceeded; retry after the Retry-After header (seconds)"
+          },
+          "500": {
+            "description": "Unexpected internal error; nothing was retried"
           },
           "502": {
             "description": "Upstream error or unknown delivery"

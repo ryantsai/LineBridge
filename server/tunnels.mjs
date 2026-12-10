@@ -32,7 +32,7 @@ export class Tunnels {
   config(){const saved=this.store.setting('tunnel',localConfig);return providers.includes(saved?.provider)?saved:{...localConfig};}
   idle(){if(this.child||this.ownedRoute||tsProviders.has(this.config().provider)&&this.state.status==='running')fail(409,'tunnel_running','Stop the tunnel before changing its configuration.');}
   available(){if(this.busy)fail(409,'tunnel_busy','Wait for the current connection operation to finish.');}
-  async operation(job){this.available();this.busy=true;try{return await job();}finally{this.busy=false;}}
+  async operation(job){this.available();this.busy=true;try{return await job();}finally{this.busy=false;this.tsCache=null;}}
   configure(input){
     this.available();this.idle();const c=configSchema.parse(input),previous=this.config();
     if(c.provider!=='cloudflare')c.hostname=c.teamDomain=c.audience='';
@@ -43,7 +43,7 @@ export class Tunnels {
     if(tsProviders.has(c.provider))c.httpsPort=tsPort(c);else delete c.httpsPort;
     if(previous.provider==='cloudflare')this.store.setSetting('cloudflareNamed',previous);
     this.store.setSetting('tunnel',c);if(c.provider==='cloudflare')this.store.setSetting('cloudflareNamed',c);
-    this.quickHost=this.ngrokHost=null;this.state={status:'configured'};return c;
+    this.quickHost=this.ngrokHost=this.tsCache=null;this.state={status:'configured'};return c;
   }
   gatewayHostname(){const c=this.config();return c.provider==='cloudflare_quick'?this.quickHost??'':c.provider==='ngrok'?this.ngrokHost??'':c.hostname;}
   async ts(args,timeout=5000){
@@ -54,6 +54,12 @@ export class Tunnels {
       for(const url of output.match(/https:\/\/[^\s]+/g)??[]){const authUrl=tailscaleAuth(url);if(authUrl&&new URL(authUrl).pathname==='/f/funnel'){const e=new Error('Funnel requires device authorization.');e.code='funnel_authorization_required';e.authUrl=authUrl;throw e;}}
       fail(502,args[0]==='funnel'?'funnel_unavailable':'tailscale_unavailable','Tailscale could not complete the operation.');
     }
+  }
+  // The dashboard refreshes status every few seconds per open tab. Reuse a very
+  // recent read-only result instead of starting the Tailscale CLI each time.
+  cachedTs(args,timeout){
+    const key=args.join(' '),hit=this.tsCache?.get(key);if(hit&&Date.now()-hit.at<5000)return hit.value;
+    const value=this.ts(args,timeout);(this.tsCache??=new Map()).set(key,{at:Date.now(),value});return value;
   }
   async connectTailscale(){
     if(this.loginBusy)fail(409,'tailscale_busy','Tailscale sign-in is already in progress.');
@@ -74,13 +80,13 @@ export class Tunnels {
     if(c.provider==='ngrok')c.hostname=this.ngrokHost??'';
     if(this.child){
       if(c.provider==='ngrok')connected=await this.ngrokReady();
-      else try{connected=(await fetch(`http://127.0.0.1:${this.metricsPort}/ready`,{signal:AbortSignal.timeout(1200),redirect:'error'})).ok&&(c.provider!=='cloudflare_quick'||!!c.hostname);}catch{}
+      else try{const response=await fetch(`http://127.0.0.1:${this.metricsPort}/ready`,{signal:AbortSignal.timeout(1200),redirect:'error'});void response.body?.cancel().catch(()=>{});connected=response.ok&&(c.provider!=='cloudflare_quick'||!!c.hostname);}catch{}
       if(connected)this.state.status='running';
     }
     const tailscale={installed:!!this.tailscale,state:'unknown'};
     if(this.tailscale)try{
-      const s=await this.ts(['status','--json'],2500);tailscale.state=s.BackendState;
-      if(tsProviders.has(c.provider)&&c.hostname){const serve=await this.ts(['serve','status','--json'],2500);connected=s.BackendState==='Running'&&routeMatches(serve,{host:`${c.hostname.split(':')[0]}:${tsPort(c)}`,proxy:`http://127.0.0.1:${this.gatewayPort}`,funnel:c.provider==='tailscale_funnel'});}
+      const s=await this.cachedTs(['status','--json'],2500);tailscale.state=s.BackendState;
+      if(tsProviders.has(c.provider)&&c.hostname){const serve=await this.cachedTs(['serve','status','--json'],2500);connected=s.BackendState==='Running'&&routeMatches(serve,{host:`${c.hostname.split(':')[0]}:${tsPort(c)}`,proxy:`http://127.0.0.1:${this.gatewayPort}`,funnel:c.provider==='tailscale_funnel'});}
     }catch{tailscale.state='unavailable';}
     return {...c,...this.state,status:c.provider==='local'?'running':this.state.status,connected,cloudflaredInstalled:!!this.cloudflare,hasConnectorToken:!!this.store.setting('cloudflareConnector',null),tailscale,
       ngrok:{installed:!!this.ngrok,hasAuthtoken:!!this.store.setting('ngrokAuthtoken',null),domain:this.store.setting('ngrokDomain','')},
@@ -90,7 +96,7 @@ export class Tunnels {
   }
   async ngrokReady(){
     if(!this.child||!this.ngrokHost)return false;
-    try{const response=await fetch(`http://127.0.0.1:${this.metricsPort}/api/tunnels`,{signal:AbortSignal.timeout(1200),redirect:'error'});if(!response.ok)return false;const data=await response.json();return data.tunnels?.some(t=>publicHostname(t.public_url)===this.ngrokHost&&t.config?.addr===`http://127.0.0.1:${this.gatewayPort}`)??false;}catch{return false;}
+    try{const response=await fetch(`http://127.0.0.1:${this.metricsPort}/api/tunnels`,{signal:AbortSignal.timeout(1200),redirect:'error'});if(!response.ok){void response.body?.cancel().catch(()=>{});return false;}const data=await response.json();return data.tunnels?.some(t=>publicHostname(t.public_url)===this.ngrokHost&&t.config?.addr===`http://127.0.0.1:${this.gatewayPort}`)??false;}catch{return false;}
   }
   setNgrokToken(token){
     this.available();this.idle();if(typeof token!=='string'||token.length<10||token.length>4096||!/^[A-Za-z0-9_-]+$/.test(token))fail(400,'invalid_ngrok_token','Paste a valid ngrok authtoken.');

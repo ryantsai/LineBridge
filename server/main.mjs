@@ -53,18 +53,22 @@ export async function startService({dataDir=defaultDataDirectory(),adminPort=Num
   async function shutdown(){
     if(stopPromise)return stopPromise;
     stopPromise=(async()=>{
+      // A failed step must not skip the rest: a running connector would keep the
+      // process alive, holding the lock with signals ignored. Only an unconfirmed
+      // drain withholds serviceDrained; the first failure is rethrown at the end.
+      let failure;const step=async job=>{try{await job();}catch(error){failure??=error;}};
       // Stop admission first; leave the store and private ACK pipe available
       // until accepted work and its durable results have drained.
       const requests=apps?.drain(),draining=hub?.drain();
       for(const server of [adminServer,gatewayServer])server?.close();
-      await Promise.all([requests,draining,initializing]);
-      await tunnels?.close();
-      for(const server of [adminServer,gatewayServer])server?.closeAllConnections();
-      store?.close();
-      const marker=await maintenance(data);
-      if(marker?.service?.instance===instance)await writeRecord(data,MAINTENANCE_FILE,{...marker,serviceDrained:true});
-      const m=await metadata(data);if(m?.instance===instance){await rm(join(data,'service.json'),{force:true});await rm(join(data,'server.pid'),{force:true});}
-      lock?.close();process.off('SIGINT',signal);process.off('SIGTERM',signal);
+      await step(()=>Promise.all([requests,draining,initializing]));const drained=!failure;
+      await step(()=>tunnels?.close());
+      await step(()=>{for(const server of [adminServer,gatewayServer])server?.closeAllConnections();});
+      await step(()=>store?.close());
+      if(drained)await step(async()=>{const marker=await maintenance(data);if(marker?.service?.instance===instance)await writeRecord(data,MAINTENANCE_FILE,{...marker,serviceDrained:true});});
+      await step(async()=>{const m=await metadata(data);if(m?.instance===instance){await rm(join(data,'service.json'),{force:true});await rm(join(data,'server.pid'),{force:true});}});
+      await step(()=>lock?.close());process.off('SIGINT',signal);process.off('SIGTERM',signal);
+      if(failure)throw failure;
     })();return stopPromise;
   }
   const signal=()=>{void shutdown().catch(()=>{process.exitCode=1;});};

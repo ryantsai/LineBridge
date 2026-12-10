@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PassThrough} from 'node:stream';
 import {createServer} from 'node:http';
-import {McpGateway,mcpOptions,verifyMcp,runMcp,READ_TOOLS,SEND_TOOLS} from '../client/mcp.mjs';
+import {readFile} from 'node:fs/promises';
+import {McpGateway,mcpOptions,verifyMcp,runMcp,READ_TOOLS,SEND_TOOLS,SEND_CANCEL_NOTE,MCP_HELP} from '../client/mcp.mjs';
 import {mcpHandler} from '../server/mcp.mjs';
 
 const secret='synthetic-protected-token',cfSecret='synthetic-access-secret';
@@ -82,6 +83,44 @@ test('stdio adapter speaks MCP only, filters calls and shuts down on EOF against
   const denied=await request({id:3,method:'tools/call',params:{name:'line_send_message',arguments:{}}});assert.equal(denied.result.isError,true);assert.deepEqual(calls,[]);
   const read=await request({id:4,method:'tools/call',params:{name:'line_read_messages',arguments:{accountId:'a',chatId:'c'}}});assert.equal(read.result.isError,undefined);assert.deepEqual(calls,['read']);
   stdin.end();await new Promise(ok=>setImmediate(ok));assert.ok(!raw.includes(secret));assert.equal(stderr,'');
+});
+test('startup surfaces the gateway refusal code and exit instead of a generic transport failure',async()=>{
+  for(const [status,error,exit] of [[401,'invalid_token',4],[403,'local_profile_only',4],[429,'rate_limited',7],[503,'gateway_paused',7],[503,'service_stopping',7]]){
+    let stdout='',stderr='';
+    const code=await runMcp(['--profile','selected','--url',options.url],{stdin:new PassThrough(),stdout:{write:s=>{stdout+=s;}},stderr:{write:s=>{stderr+=s;}},store:{get:async()=>({url:options.url,token:secret})},fetchImpl:async()=>Response.json({error,message:`${secret} private-message`},{status})});
+    assert.equal(code,exit,error);assert.ok(stderr.startsWith(`${error}: `),stderr);assert.equal(stdout,'');assert.ok(!stderr.includes(secret));assert.ok(!stderr.includes('private-message'));
+  }
+  // Oversized (>4 KiB) or non-JSON error bodies stay a sanitized transport failure.
+  for(const body of [JSON.stringify({error:'gateway_paused',padding:'x'.repeat(5000)}),'<html>synthetic proxy page</html>']){
+    let stderr='';const code=await runMcp(['--profile','selected','--url',options.url],{stdin:new PassThrough(),stdout:{write:()=>{}},stderr:{write:s=>{stderr+=s;}},store:{get:async()=>({url:options.url,token:secret})},fetchImpl:async()=>new Response(body,{status:503})});
+    assert.equal(code,5);assert.match(stderr,/^mcp_unavailable: /);
+  }
+});
+test('sends refused before dispatch report the refusal; other send failures stay unknown',async()=>{
+  const call=async(status,body)=>{
+    let count=0;const gateway=new McpGateway({...options,mode:'read-send'},{fetchImpl:async()=>{count++;return new Response(body,{status});}});gateway.headers={Authorization:'Bearer '+secret};
+    try{await gateway.callTool({name:'line_send_message',arguments:{}});assert.fail('Must reject');}catch(error){assert.equal(count,1);return error;}finally{gateway.close();}
+  };
+  for(const [status,error,exit] of [[503,'gateway_paused',7],[503,'service_stopping',7],[503,'access_not_configured',7],[401,'invalid_token',4],[429,'rate_limited',7]]){
+    const refused=await call(status,JSON.stringify({error}));assert.equal(refused.code,error);assert.equal(refused.exitCode,exit);
+  }
+  for(const [status,error] of [[502,'upstream_unavailable'],[500,'gateway_error'],[503,'gateway_error']])assert.equal((await call(status,JSON.stringify({error}))).code,'delivery_unknown',error);
+  assert.equal((await call(503,JSON.stringify({error:'gateway_paused',padding:'x'.repeat(5000)}))).code,'delivery_unknown');
+});
+test('host cancellation never aborts a submitted send, but still aborts reads; send tools say so',async()=>{
+  const cancelled=AbortSignal.abort(),signals=[];
+  // Like real fetch, an already-aborted signal rejects before any request is sent.
+  const fetchImpl=async(url,init)=>{signals.push(init.signal);if(init.signal.aborted)throw init.signal.reason;const rpc=JSON.parse(init.body);return Response.json({jsonrpc:'2.0',id:rpc.id,result:{content:[{type:'text',text:'{"messageId":"synthetic-id","replayed":false}'}]}});};
+  const gateway=new McpGateway({...options,mode:'read-send'},{fetchImpl});gateway.headers={Authorization:'Bearer '+secret};
+  assert.equal(JSON.parse((await gateway.callTool({name:'line_send_message',arguments:{}},cancelled)).content[0].text).messageId,'synthetic-id');
+  assert.equal(signals[0].aborted,false);
+  await assert.rejects(gateway.callTool({name:'line_read_messages',arguments:{}},cancelled),{code:'mcp_unavailable'});gateway.close();
+  const f=mock({mode:'read-send'});await f.gateway.connect();const tools=(await f.gateway.listTools()).tools;f.gateway.close();
+  for(const tool of tools)assert.equal(tool.description?.includes(SEND_CANCEL_NOTE)??false,SEND_TOOLS.includes(tool.name),tool.name);
+});
+test('the adapter loads the MCP SDK lazily and names Linux support',async()=>{
+  for(const file of ['../client/mcp.mjs','../client/codex.mjs'])assert.doesNotMatch(await readFile(new URL(file,import.meta.url),'utf8'),/^import[^\n]*@modelcontextprotocol\/sdk/m,file);
+  assert.match(MCP_HELP,/Windows\/macOS\/Linux/);
 });
 test('adapter usage failures never write non-protocol stdout or echo secret inputs',async()=>{
   for(const args of [['--token','secret-do-not-print'],['--profile','p'],['--profile','p','--profile','q','--url',options.url]]){

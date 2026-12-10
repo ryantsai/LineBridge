@@ -51,13 +51,15 @@ try{
   }finally{gate.close();}
   if(duplicate){const state=await running();emit('open',state.dashboardUrl);emit('quit');await close();}
   if(!closing){
+    // One read per second keeps a maintenance shutdown (30s default budget)
+    // responsive without re-reading the marker five times a second forever.
     let checking=false;
     maintenanceTimer=setInterval(async()=>{
       if(checking||closing)return;checking=true;
       try{const marker=await maintenance(data);if(marker?.tray?.instance===instance){emit('quit');await close();}}
       catch{emit('error','Maintenance state could not be verified.');emit('quit');await close();}
       finally{checking=false;}
-    },200);
+    },1000);
   }
   if(!closing){
     let state=await command('status');

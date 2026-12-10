@@ -6,7 +6,9 @@ import {HubError,SendRejectedError} from './errors.mjs';
 import {VaultStorage} from './vault.mjs';
 import {ACCOUNT_CHECK_TIMEOUT_MS,accountCheckError} from './account-health.mjs';
 
-const encode=value=>JSON.stringify(value,(_,v)=>typeof v==='bigint'?{$bigint:String(v)}:v);
+// readline also ends a line at U+2028/U+2029, which JSON.stringify leaves raw.
+const separators=new RegExp(`[${String.fromCharCode(0x2028,0x2029)}]`,'g');
+const encode=value=>JSON.stringify(value,(_,v)=>typeof v==='bigint'?{$bigint:String(v)}:v).replace(separators,c=>`\\u${c.charCodeAt(0).toString(16)}`);
 const decode=value=>JSON.parse(value,(_,v)=>v&&typeof v==='object'&&'$bigint' in v?BigInt(v.$bigint):v);
 // LINE runs in a private child with no database or HTTP listener. Storage and
 // captured messages are acknowledged only after the parent commits them.
@@ -89,12 +91,13 @@ export class ProtocolWorker {
     });
   }
   driver(account,emit){
-    const worker=this,id=account.id,storage=new VaultStorage(this.store,this.vault,id);
+    // Each stub owns one worker session: a superseded stub must not touch a newer one.
+    const worker=this,id=account.id,storage=new VaultStorage(this.store,this.vault,id),session=randomUUID();
     this.events.set(id,emit);
     const call=(method,params)=>worker.call(method,{...params,accountId:id});
     return {
       ready:false,
-      async login(qr){const profile=await worker.call('connect',{accountId:id,account,storage:storage.getAll(),qr},240000);this.ready=true;return profile;},
+      async login(qr){const profile=await worker.call('connect',{accountId:id,account,storage:storage.getAll(),qr,session},240000);this.ready=true;return profile;},
       check:signal=>worker.call('check',{accountId:id},ACCOUNT_CHECK_TIMEOUT_MS+5000,signal),discover:()=>call('discover'),
       read:(chat,limit,cursor)=>call('read',{chat,limit,cursor}),
       media:(chat,message)=>call('media',{chat,message}),
@@ -106,7 +109,7 @@ export class ProtocolWorker {
       setRefreshInterval:refreshIntervalMs=>call('monitor_interval',{refreshIntervalMs}),
       updateMonitor:chats=>call('monitor_update',{chats}),
       stopMonitor:()=>call('monitor_stop'),
-      stop(){this.ready=false;worker.events.delete(id);if(worker.child&&!worker.closing)void call('disconnect').catch(()=>{});}
+      stop(){this.ready=false;if(worker.events.get(id)===emit)worker.events.delete(id);if(worker.child&&!worker.closing)void call('disconnect',{session}).catch(()=>{});}
     };
   }
   drain(){

@@ -181,7 +181,7 @@ async function checkLauncher(entry) {
   }catch{throw failure('codex_launcher_unavailable','The configured Node runtime or LineBridge script is unavailable. After moving or updating an installation, preview replacement from its current launcher.');}
 }
 
-export const CODEX_HELP = `LineBridge ${VERSION} Codex integration (Windows/macOS, Node 24+)
+export const CODEX_HELP = `LineBridge ${VERSION} Codex integration (Windows/macOS, Node 24+; on Linux configure Codex manually)
   linebridge codex preview --scope project --project DIR --profile NAME --url GATEWAY
   linebridge codex install <same options> --consent PREVIEW_DIGEST
   linebridge codex verify --scope project --project DIR [--connect]
@@ -224,6 +224,7 @@ export async function runCodex(argv,context={}) {
   try {
     const {command,values}=parse(argv);
     let result;
+    if(command!=='help')fileOps.supported?.();
     if(command==='help'){stderr.write(CODEX_HELP);result={version:VERSION,commands:['preview','install','uninstall','verify']};}
     else if(command==='verify'){
       const file=await target(values,env),name=serverName(values.name),before=await snapshot(file,fileOps),owned=managed(before.text,name);
