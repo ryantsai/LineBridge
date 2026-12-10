@@ -112,6 +112,25 @@ nohup "$bundle/linebridge" serve --require-token \
 "$bundle/linebridge" status
 ```
 
+### Installing directly on a Muse cloud VM (for Muse)
+
+A Muse Linux cloud VM can install directly from source without a portable bundle. Muse runs the steps below on the VM; LINE phone pairing and permission confirmation remain user steps.
+
+```sh
+git clone https://github.com/ryantsai/LineBridge.git ~/workspace/linebridge
+cd ~/workspace/linebridge
+npm ci
+node bin/linebridge.mjs status   # expect stopped, data dir ~/.local/share/LineBridge
+nohup node bin/linebridge.mjs serve > linebridge.log 2>&1 &
+node bin/linebridge.mjs status   # confirm status: running
+```
+
+- Requires Node 24+; no new dependencies. The data directory defaults to `$XDG_DATA_HOME/LineBridge`, or `~/.local/share/LineBridge` when unset.
+- The VM reaches the internet through an egress proxy: the service must start with `http_proxy`/`https_proxy` (plus `HTTP_PROXY`/`HTTPS_PROXY`, `no_proxy`) set, or TLS to LINE fails. The driver uses `EnvHttpProxyAgent`, which reads those variables and keeps HTTP/1.1. For a systemd service, load them from an `EnvironmentFile`; never write a credential-bearing proxy address into a public file or chat.
+- The wizard's local AI profile needs Linux Secret Service: install `libsecret-tools` and `gnome-keyring`, then start `gnome-keyring-daemon` on a fixed D-Bus address and unlock the login keyring. An empty password cannot create a keyring; use a passworded keyring and keep the password in a separate 0600 file. Without a usable Secret Service the wizard authorization fails; do not fall back to plaintext.
+- The dashboard is only on the VM's localhost at `http://127.0.0.1:3210` and cannot be opened from the user's phone; Muse drives it through the admin API and hands the LINE pairing QR code to the user to scan.
+- A `nohup` background process does not restart after a VM replacement; add a systemd service plus a periodic check for autostart (keep the unit file under the home directory, since `/etc` does not persist).
+
 Startup is asynchronous. Retry `status` within a bounded deadline and confirm `status: running`, version, data directory, and actual ports; process creation alone is insufficient. Defaults are `http://127.0.0.1:3210` for admin and `http://127.0.0.1:3211` for the AI gateway. Do not disable authentication with `--trust-local` or expose admin. A background process is not an installed system service: there is no automatic restart or boot startup, and continued operation after logout/reboot is not guaranteed. Configure persistence or scheduling only as instructed by the user.
 
 Stop with that bundle's `linebridge.cmd stop` on Windows or `linebridge stop` on macOS/Linux, using its full path, and confirm `status: stopped`. When an existing portable service is running, use the wizard's bundled CLI without another installation. Only the latest release's npm `.tgz` or source alternative needs Node.js 24+. See [alternative installation and CLI](CLI.md).

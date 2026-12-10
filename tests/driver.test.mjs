@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { Agent } from 'undici';
+import { EnvHttpProxyAgent } from 'undici';
 import { LineDriver, squareMessages, joinedSquareRooms, discoveryErrorCode } from '../server/drivers.mjs';
 test('monitor cancellation scopes SDK fetches and preserves request deadlines and concurrent account RPCs',async t=>{
   const requests=[];
@@ -17,6 +17,8 @@ test('monitor cancellation scopes SDK fetches and preserves request deadlines an
 });
 test('LINE RPCs use a private HTTP/1.1 pool, so a held long-poll cannot stall other calls',async t=>{
   // Node 26's shared fetch would multiplex these onto one HTTP/2 connection.
+  // The driver uses a private EnvHttpProxyAgent: HTTP/1.1-only sockets that
+  // also honor the egress proxy variables when direct egress is blocked.
   t.mock.method(globalThis,'fetch',async()=>assert.fail('LINE RPCs must not use the shared global fetch'));
   const held=[],sockets=new Set(),server=createServer((req,res)=>{
     sockets.add(req.socket.remotePort);let body='';req.on('data',chunk=>body+=chunk);
@@ -24,7 +26,7 @@ test('LINE RPCs use a private HTTP/1.1 pool, so a held long-poll cannot stall ot
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>{server.closeAllConnections();server.close();});
   const base=`http://127.0.0.1:${server.address().port}`,driver=new LineDriver({device:'IOSIPAD'},{},{fault:()=>{}});t.after(()=>driver.stop());
-  assert.ok(driver.dispatcher instanceof Agent);
+  assert.ok(driver.dispatcher instanceof EnvHttpProxyAgent);
   const long=driver.client.fetch(new Request(`${base}/long`,{method:'POST',body:'long-poll'}));
   while(!held.length)await new Promise(resolve=>setTimeout(resolve,5));
   const short=await driver.client.fetch(new Request(`${base}/short`,{method:'POST',body:'thrift',headers:{'x-line-application':'synthetic'}}));

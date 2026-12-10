@@ -116,6 +116,25 @@ nohup "$bundle/linebridge" serve --require-token \
 "$bundle/linebridge" status
 ```
 
+### 在 Muse 雲端 VM 直接安裝（給 Muse 用）
+
+Muse 的 Linux 雲端 VM 可以直接從原始碼安裝，不需可攜式套件。以下步驟由 Muse 在 VM 上執行；LINE 手機配對與權限確認仍由使用者完成。
+
+```sh
+git clone https://github.com/ryantsai/LineBridge.git ~/workspace/linebridge
+cd ~/workspace/linebridge
+npm ci
+node bin/linebridge.mjs status   # 應顯示 stopped，資料目錄為 ~/.local/share/LineBridge
+nohup node bin/linebridge.mjs serve > linebridge.log 2>&1 &
+node bin/linebridge.mjs status   # 確認 status: running
+```
+
+- 需要 Node 24+；不新增相依套件。資料目錄預設為 `$XDG_DATA_HOME/LineBridge`，未設定時為 `~/.local/share/LineBridge`。
+- VM 的對外連線須經 egress proxy：啟動服務時必須帶有 `http_proxy`／`https_proxy`（以及 `HTTP_PROXY`／`HTTPS_PROXY`、`no_proxy`），否則連 LINE 的 TLS 會失敗。驅動程式使用會讀取這些變數的 `EnvHttpProxyAgent`，並保持 HTTP/1.1。systemd 服務請以 `EnvironmentFile` 載入，不要把帶有憑證的 proxy 位址寫進公開檔案或聊天。
+- 精靈的本機 AI profile 需要 Linux Secret Service：安裝 `libsecret-tools` 與 `gnome-keyring`，再以固定 D-Bus 位址啟動 `gnome-keyring-daemon` 並解鎖 login keyring。空密碼無法建立 keyring，須用有密碼的 keyring，密碼另存於 0600 檔案；沒有可用的 Secret Service 時精靈授權會失敗，不改用明文。
+- 管理畫面只在 VM 本機 `http://127.0.0.1:3210`，使用者無法從手機開啟；由 Muse 經管理 API 操作，LINE 配對的 QR 碼由 Muse 轉交使用者掃碼。
+- `nohup` 背景程序不會在 VM 更換後自動重啟；需要自動啟動時，另以 systemd 服務加定期檢查補上（單元檔放家目錄，`/etc` 不會留存）。
+
 啟動是非同步操作；在有限期限內重查 `status`，確認 `status: running`、版本、資料目錄及實際埠，不能只以程序已建立當作成功。預設管理畫面為 `http://127.0.0.1:3210`，AI 閘道為 `http://127.0.0.1:3211`。不要使用 `--trust-local` 取消認證，也不要暴露管理畫面。背景程序不是系統服務，沒有自動重啟或開機啟動，登出／重開機後不保證繼續執行；需要持續運作或排程時，另依使用者指示設定。
 
 停止時使用同一個套件的 `linebridge.cmd stop`（Windows）或 `linebridge stop`（macOS／Linux，含完整路徑），再確認 `status: stopped`。已有可攜式服務時直接使用精靈提供的內建 CLI，無需再安裝。只有最新發布中的 npm `.tgz` 或原始碼方案需要 Node.js 24+；[替代安裝與 CLI](CLI.md)。
