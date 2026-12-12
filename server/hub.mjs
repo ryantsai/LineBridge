@@ -11,7 +11,7 @@ import {ACCOUNT_CHECK_TIMEOUT_MS,ACCOUNT_CHECK_INTERVAL_MS,accountDiagnostic,acc
 import {refreshIntervalSeconds,automaticDiscoveryDelayMs,MIN_REFRESH_INTERVAL_SECONDS,MAX_REFRESH_INTERVAL_SECONDS} from './monitor-policy.mjs';
 import {DebugLogging} from './debug-logging.mjs';
 import {validateFlex,assertFlexTransport} from './flex.mjs';
-import {imageResult,audioResult,archivedMedia} from './media.mjs';
+import {imageResult,audioResult,fileResult,archivedMedia} from './media.mjs';
 import {cardKind} from './cards.mjs';
 
 const accountInput=z.object({label:z.string().trim().min(1).max(80),kind:z.enum(['line','demo']).default('line'),device:z.enum(['IOSIPAD','DESKTOPWIN','ANDROIDSECONDARY']).default('IOSIPAD')}).strict();
@@ -393,15 +393,15 @@ export class Hub {
       if(!row)fail(404,'media_not_archived','Media retrieval requires a message captured in this designated chat archive.');
       const message=this.vault.unseal(row.cipher,`message:${row.event_id}`),media=archivedMedia(message);
       if(!media&&cardKind(message.contentType))fail(415,'card_media_unsupported','FLEX and RICH cards have no downloadable media here. Their readable text is in the message text and card fields.');
-      if(!media)fail(409,'media_metadata_missing','This archived message has no image, sticker or audio descriptor; legacy records are not silently refetched.');
-      if(kinds&&!kinds.includes(media.kind))fail(415,'media_kind_mismatch',media.kind==='audio'?'This message is audio. Use line_read_audio or the media API.':'This message is not audio. Use line_read_image or the media API.');
+      if(!media)fail(409,'media_metadata_missing','This archived message has no image, sticker, audio or file descriptor; legacy records are not silently refetched.');
+      if(kinds&&!kinds.includes(media.kind))fail(415,'media_kind_mismatch',media.kind==='file'?'This message is a file attachment. Use the media API or CLI.':media.kind==='audio'?'This message is audio. Use line_read_audio or the media API.':'This message is not audio. Use line_read_image or the media API.');
       const driver=this.driver(id);if(!driver.media)fail(415,'media_unsupported','This account adapter does not support media.');
       try{
         const result=await Promise.resolve().then(()=>driver.media(chat,{...message,media})).catch(error=>{throw asHubError(error);});
         this.authorize(actor,id,'read',chatId);
         // Validate the private worker boundary as well as upstream bytes.
         const data=Buffer.from(result.data??'','base64');
-        const checked=media.kind==='audio'?{kind:'audio',...audioResult(data)}:{kind:'image',...imageResult(data,result.preview===true)};
+        const checked=media.kind==='file'?{kind:'file',...fileResult(data,result.fileName)}:media.kind==='audio'?{kind:'audio',...audioResult(data)}:{kind:'image',...imageResult(data,result.preview===true)};
         this.store.audit(actor.id,'media.read',id,chatId,'ok');
         return {accountId:id,chatId,messageId,...checked,...(result.preview?{notice:'Static preview; animation, sound and custom text are not interpreted.'}:{}),retention:'No server media cache; bytes live only for this request.'};
       }catch(error){this.store.audit(actor.id,'media.read',id,chatId,'failed');throw error;}

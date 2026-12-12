@@ -26,7 +26,8 @@ export class ProtocolWorker {
     const input=createInterface({input:child.stdout,crlfDelay:Infinity});
     input.on('line',line=>{
       if(this.child!==child)return;
-      if(line.length>2_000_000){child.kill();return;}
+      // A 20 MiB file attachment is ~27 MB of base64 inside one JSON line.
+      if(line.length>30_000_000){child.kill();return;}
       try{this.handle(decode(line));}catch{child.kill();}
     });
     // exit can precede the final stdout data. Keep the parser, pending RPCs and
@@ -100,7 +101,7 @@ export class ProtocolWorker {
       async login(mode){const email=mode&&typeof mode==='object'?{email:mode.email,password:mode.password}:undefined;const profile=await worker.call('connect',{accountId:id,account,storage:storage.getAll(),qr:mode===true,...(email?{email}:{}),session},240000);this.ready=true;return profile;},
       check:signal=>worker.call('check',{accountId:id},ACCOUNT_CHECK_TIMEOUT_MS+5000,signal),discover:()=>call('discover'),
       read:(chat,limit,cursor)=>call('read',{chat,limit,cursor}),
-      media:(chat,message)=>call('media',{chat,message}),
+      media:(chat,message)=>call('media',{chat,message},70000),
       sendFlex:(chat,input)=>call('send_flex',{chat,input}),
       textCapability:chat=>call('text_capability',{chat}),
       send:(chat,text,options,beforeDispatch)=>worker.call('send',{accountId:id,chat,text,options},40000,undefined,beforeDispatch),

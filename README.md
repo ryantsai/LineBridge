@@ -217,7 +217,7 @@ CLI_COMMAND send --profile PROFILE_NAME --account ACCOUNT_ID --chat CHAT_ID --ke
 
 ## 圖片讀取與 Flex 訊息
 
-可用 `media`／MCP `line_read_image` 按需讀取已封存的圖片及基本貼圖靜態預覽；語音訊息（M4A/3GP，不轉檔、不轉文字）可用 `media` 或閘道 MCP `line_read_audio` 取得。CLI 只建立新檔，不代表模型已看過圖片或聽過語音。個人 Talk 的 `send-flex` 必須明確確認 Flex 只有傳輸層加密、沒有 Letter Sealing，並沿用傳送權限與冪等 key。OpenChat Flex 因協定尚未驗證而阻擋，不會自動改走 LIFF 或授權。舊封存資料、素材格式與大小限制，以及待測試群組驗證項目，請見 [圖片與 Flex 操作說明](CLI.md#images-and-flex-messages)。2026-10-06 的一次已授權 OA 收件者 Flex 實測遭 LINE 明確拒絕：`INCOMPATIBLE_APP_VERSION`；尚無成功接受或顯示的證據，也不能推論所有收件者都不支援。圖片下載的真實驗證仍待完成。詳見 [實測紀錄與限制](CLI.md#evidence-and-live-test-handoff)。
+可用 `media`／MCP `line_read_image` 按需讀取已封存的圖片及基本貼圖靜態預覽；語音訊息（M4A/3GP，不轉檔、不轉文字）可用 `media` 或閘道 MCP `line_read_audio` 取得。檔案附件（例如 PDF，最大 20 MiB，原樣傳回）也可用 `media` 取得。CLI 只建立新檔，不代表模型已看過圖片、聽過語音或開過檔案。個人 Talk 的 `send-flex` 必須明確確認 Flex 只有傳輸層加密、沒有 Letter Sealing，並沿用傳送權限與冪等 key。OpenChat Flex 因協定尚未驗證而阻擋，不會自動改走 LIFF 或授權。舊封存資料、素材格式與大小限制，以及待測試群組驗證項目，請見 [圖片與 Flex 操作說明](CLI.md#images-and-flex-messages)。2026-10-06 的一次已授權 OA 收件者 Flex 實測遭 LINE 明確拒絕：`INCOMPATIBLE_APP_VERSION`；尚無成功接受或顯示的證據，也不能推論所有收件者都不支援。圖片下載的真實驗證仍待完成。詳見 [實測紀錄與限制](CLI.md#evidence-and-live-test-handoff)。
 
 收到的 FLEX／RICH 卡片（例如官方帳號的銀行、刷卡通知）會把替代文字與卡片上的文字放進 `text`，並附上 `card` 物件；LINE 沒有提供可讀文字時，`card.unavailableReason` 會說明原因，不再只回傳空白。卡片圖片與連結一律不下載、不開啟。詳見 [卡片文字](CLI.md#images-and-flex-messages)。
 

@@ -3,12 +3,15 @@ import {fail} from './errors.mjs';
 
 export const MEDIA_MAX_BYTES=1024*1024;
 export const MEDIA_TIMEOUT_MS=25000;
+// File attachments (PDF, Office, ...) get their own larger bound; images and audio keep 1 MiB.
+export const FILE_MAX_BYTES=20*1024*1024;
+export const FILE_TIMEOUT_MS=60000;
 // Pinned SDK encryptByKeyMaterial appends HMAC-SHA256(ciphertext, macKey),
 // but its decrypt helper never verifies it. Authenticate before decrypting.
-export async function decryptAuthenticatedMedia(e2ee,input,keyMaterial){
+export async function decryptAuthenticatedMedia(e2ee,input,keyMaterial,maxBytes=MEDIA_MAX_BYTES){
   const bytes=Buffer.from(input);
   const key=typeof keyMaterial==='string'?Buffer.from(keyMaterial,'base64'):Buffer.from(keyMaterial??[]);
-  if(bytes.length<=32||bytes.length>MEDIA_MAX_BYTES||key.length!==32)fail(502,'media_integrity_failed','Encrypted media integrity could not be verified.');
+  if(bytes.length<=32||bytes.length>maxBytes||key.length!==32)fail(502,'media_integrity_failed','Encrypted media integrity could not be verified.');
   const keys=await e2ee.deriveKeyMaterial(key),ciphertext=bytes.subarray(0,-32),mac=bytes.subarray(-32);
   const expected=createHmac('sha256',keys.macKey).update(ciphertext).digest();
   if(!timingSafeEqual(mac,expected))fail(502,'media_integrity_failed','Encrypted media integrity could not be verified.');
@@ -18,6 +21,13 @@ export function mediaDescriptor(raw){
   const type=String(raw.contentType),m=raw.contentMetadata??{};
   if(type==='IMAGE'||type==='1')return {kind:'image',encrypted:!!raw.chunks?.length};
   if(type==='AUDIO'||type==='3')return {kind:'audio',encrypted:!!raw.chunks?.length};
+  if(type==='FILE'||type==='14'){
+    const result={kind:'file',encrypted:!!raw.chunks?.length};
+    if(typeof m.FILE_NAME==='string'&&m.FILE_NAME.length<=255&&!/[\x00-\x1f\x7f]/.test(m.FILE_NAME))result.name=m.FILE_NAME;
+    if(typeof m.FILE_SIZE==='string'&&/^\d{1,15}$/.test(m.FILE_SIZE))result.size=Number(m.FILE_SIZE);
+    if(typeof m.FILE_EXPIRE_TIMESTAMP==='string'&&/^\d{1,12}$/.test(m.FILE_EXPIRE_TIMESTAMP))result.expiresAt=new Date(Number(m.FILE_EXPIRE_TIMESTAMP)*1000).toISOString();
+    return result;
+  }
   if(type!=='STICKER'&&type!=='7')return undefined;
   const result={kind:'sticker'};
   for(const [key,name] of [['STKID','stickerId'],['STKPKGID','packageId'],['STKVER','version']])if(typeof m[key]==='string'&&/^\d{1,20}$/.test(m[key]))result[name]=m[key];
@@ -26,7 +36,8 @@ export function mediaDescriptor(raw){
 }
 // Audio archived before audio support has no descriptor, but needs none: the
 // driver re-fetches and re-checks the upstream message before any download.
-export function archivedMedia(message){return message.media??(['AUDIO','3'].includes(String(message.contentType))?{kind:'audio'}:undefined);}
+// File messages archived before file support likewise get a bare descriptor.
+export function archivedMedia(message){const type=String(message.contentType);return message.media??(['AUDIO','3'].includes(type)?{kind:'audio'}:['FILE','14'].includes(type)?{kind:'file'}:undefined);}
 // LINE labels ordinary stickers with a localized placeholder such as "[Sticker]"
 // or "[スタンプ]" in STKTXT, and STKOPT "0" means no option. Neither changes the
 // image. Any other text or option still marks a custom or option-bearing sticker.
@@ -89,11 +100,23 @@ export function audioResult(input){
   if(!brand||!moov||!mdat)unsupported();
   return {mimeType:/^3g/.test(brand)?'audio/3gpp':'audio/mp4',bytes:bytes.length,...(durationMs!==undefined?{durationMs}:{}),sha256:createHash('sha256').update(bytes).digest('hex'),data:bytes.toString('base64'),untrustedContent:true};
 }
-export async function boundedResponse(response,signal){
+// Bounded opaque file attachment. Bytes are returned unmodified; the upstream
+// filename is reported for display only and never used as a local path.
+export function fileResult(input,name){
+  const bytes=Buffer.from(input);
+  if(!bytes.length)fail(415,'media_unsupported','File attachment is empty.');
+  if(bytes.length>FILE_MAX_BYTES)fail(413,'media_too_large','File exceeds the 20 MiB limit.');
+  const head=bytes.toString('latin1',0,8);
+  const mimeType=head.startsWith('%PDF-')?'application/pdf':head.startsWith('PK\x03\x04')?'application/zip':'application/octet-stream';
+  const fileName=typeof name==='string'&&name.length<=255&&!/[\x00-\x1f\x7f]/.test(name)?name:undefined;
+  return {mimeType,bytes:bytes.length,...(fileName?{fileName}:{}),sha256:createHash('sha256').update(bytes).digest('hex'),data:bytes.toString('base64'),untrustedContent:true};
+}
+export async function boundedResponse(response,signal,maxBytes=MEDIA_MAX_BYTES){
   if(!response.ok){await response.body?.cancel();fail(502,'media_unavailable','LINE media is unavailable, expired, or access was rejected.');}
-  if(Number(response.headers.get('content-length'))>MEDIA_MAX_BYTES){await response.body?.cancel();fail(413,'media_too_large','Media exceeds the 1 MiB limit.');}
+  const tooLarge=()=>fail(413,'media_too_large',maxBytes===MEDIA_MAX_BYTES?'Media exceeds the 1 MiB limit.':'Media exceeds the size limit.');
+  if(Number(response.headers.get('content-length'))>maxBytes){await response.body?.cancel();tooLarge();}
   const reader=response.body?.getReader();if(!reader)fail(502,'media_unavailable','Media body is unavailable.');
   const chunks=[];let size=0;
-  try{for(;;){signal?.throwIfAborted();const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>MEDIA_MAX_BYTES)fail(413,'media_too_large','Media exceeds the 1 MiB limit.');chunks.push(Buffer.from(value));}return Buffer.concat(chunks);}
+  try{for(;;){signal?.throwIfAborted();const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>maxBytes)tooLarge();chunks.push(Buffer.from(value));}return Buffer.concat(chunks);}
   finally{await reader.cancel().catch(()=>{});}
 }

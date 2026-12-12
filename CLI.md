@@ -102,6 +102,14 @@ Limits and gaps:
   not decoded. Personal voice messages use the same latest-100 envelope and E2EE
   path as images. Audio archived by earlier versions has no descriptor but is
   retrievable, because the upstream message type is re-checked before download.
+- File attachments (`FILE`): any type, up to
+  20 MiB, returned unmodified with `kind: "file"`. `mimeType` is sniffed only
+  (`application/pdf`, `application/zip` or `application/octet-stream`);
+  `fileName` is the sender-supplied name for display only and is never used as a
+  local path. Same latest-100 envelope, E2EE and HMAC rules as images; files
+  archived by earlier versions are retrievable like audio. LINE files expire
+  upstream (`media_unavailable`). The CLI `media` deadline defaults to 90 s;
+  MCP has no file tool (`media_kind_mismatch`).
 - Legacy archive records return `media_metadata_missing`; no automatic migration
   or historical refetch occurs. Refresh does not rewrite old records. Unarchived
   IDs return `media_not_archived`. Expired/rejected objects return
