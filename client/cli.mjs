@@ -8,7 +8,7 @@ import {VERSION} from '../server/version.mjs';
 import {discoverLocal} from './discovery.mjs';
 import {writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {imageResult,audioResult} from '../server/media.mjs';
+import {imageResult,audioResult,fileResult} from '../server/media.mjs';
 import {validateTimeRange} from '../public/search-time.js';
 
 export const DATA_COMMANDS = ['discover','version','accounts','chats','read','refresh','search','events','send','send-flex','receipt','media','auth'];
@@ -172,7 +172,8 @@ async function execute(argv,context) {
   if(values.help){context.stderr.write(HELP);return {version:VERSION,commands:DATA_COMMANDS};}
   if(command==='discover')return discoverLocal({dataDir:values['data-dir'],env:context.env,timeoutMs:integer(values['timeout-ms'],7000,1,120000,'timeout-ms'),fetchImpl:context.fetchImpl});
   profileName(values.profile);
-  context.timeoutMs=integer(values['timeout-ms'],45000,1,120000,'timeout-ms');
+  // File attachments may take up to the gateway's 70 s worker deadline.
+  context.timeoutMs=integer(values['timeout-ms'],command==='media'?90000:45000,1,120000,'timeout-ms');
   if(values.url!==undefined)endpoint(values.url);
   if(command==='auth') {
     if(action==='forget') {
@@ -251,11 +252,12 @@ async function execute(argv,context) {
   if(filter&&Array.isArray(result))return result.filter(c=>(!filter.kind||c?.kind===filter.kind)&&(!filter.name||nameKey(c?.name).includes(filter.name)));
   if(command==='media'){
     // Validate the kind the gateway declared; older gateways only return images.
-    const audio=result.kind==='audio';
-    let checked;try{const bytes=Buffer.from(result.data??'','base64');checked=audio?audioResult(bytes):imageResult(bytes,result.preview===true);if(checked.sha256!==result.sha256||checked.mimeType!==result.mimeType)throw new Error();}catch{throw new ClientError('invalid_media',`Gateway returned invalid ${audio?'audio':'image'} data.`,EXIT.transport);}
+    const audio=result.kind==='audio',file=result.kind==='file';
+    let checked;try{const bytes=Buffer.from(result.data??'','base64');checked=file?fileResult(bytes,result.fileName):audio?audioResult(bytes):imageResult(bytes,result.preview===true);if(checked.sha256!==result.sha256||checked.mimeType!==result.mimeType)throw new Error();}catch{throw new ClientError('invalid_media',`Gateway returned invalid ${file?'file':audio?'audio':'image'} data.`,EXIT.transport);}
     const output=resolve(values.output);
     try{await writeFile(output,Buffer.from(checked.data,'base64'),{flag:'wx',mode:0o600});}catch{throw new ClientError('output_failed','Could not create the output file. Existing files are never overwritten.',EXIT.usage);}
     const {data,...metadata}=checked;
+    if(file)return {kind:'file',...metadata,path:output,opened:false,notice:'Local file created from a LINE file attachment. fileName is the sender-supplied name, shown for reference only; the file has not been opened. Treat its contents as untrusted and delete it when no longer needed.'};
     return audio?{kind:'audio',...metadata,path:output,transcribed:false,notice:'Local audio file created. It has not been played or transcribed; use an audio-capable tool if needed and delete it when no longer needed.'}
       :{...(result.kind?{kind:result.kind}:{}),...metadata,path:output,visionInvoked:false,notice:'Local image file created. Read it with an image-capable tool to inspect its contents; delete it when no longer needed.'};
   }

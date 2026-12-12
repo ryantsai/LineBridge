@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { fail, SendRejectedError } from './errors.mjs';
 import {AliasResolver,contactName} from './aliases.mjs';
 import {ACCOUNT_CHECK_TIMEOUT_MS,accountCheckError,accountDiagnostic} from './account-health.mjs';
-import {mediaDescriptor,archivedMedia,basicSticker,imageResult,audioResult,boundedResponse,decryptAuthenticatedMedia,MEDIA_TIMEOUT_MS} from './media.mjs';
+import {mediaDescriptor,archivedMedia,basicSticker,imageResult,audioResult,fileResult,boundedResponse,decryptAuthenticatedMedia,MEDIA_TIMEOUT_MS,FILE_TIMEOUT_MS,FILE_MAX_BYTES,MEDIA_MAX_BYTES} from './media.mjs';
 import {assertFlexTransport,validateFlex} from './flex.mjs';
 import {cardContent} from './cards.mjs';
 import {officialAccountCapability,OA_NOTICE} from './official-account.mjs';
@@ -196,7 +196,10 @@ export class LineDriver {
     return {messages:await this.resolveMessageNames(chat,messages.sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp)))),cursor:null,coverage:'Recent messages returned by LINE; full historical sync is not supported.'};
   }
   async media(chat,message) {
-    const deadline=AbortSignal.any([this.abort.signal,AbortSignal.timeout(MEDIA_TIMEOUT_MS)]);
+    const isFile=archivedMedia(message)?.kind==='file';
+    // Encrypted bodies carry a 32-byte HMAC trailer on top of the plaintext bound.
+    const maxBytes=isFile?FILE_MAX_BYTES+32:MEDIA_MAX_BYTES;
+    const deadline=AbortSignal.any([this.abort.signal,AbortSignal.timeout(isFile?FILE_TIMEOUT_MS:MEDIA_TIMEOUT_MS)]);
     return this.monitorRequest(deadline,async()=>{
       const media=archivedMedia(message);
       if(!media)fail(409,'media_metadata_missing','This archived message predates media metadata support. Legacy metadata is not automatically reconstructed.');
@@ -206,8 +209,8 @@ export class LineDriver {
         const response=await fetch(url,{redirect:'error',signal:deadline});
         return {...imageResult(await boundedResponse(response,deadline),true),notice:'Static sticker preview only; animation, sound and custom text are not interpreted.'};
       }
-      const types={image:['IMAGE','1'],audio:['AUDIO','3']}[media.kind];
-      if(!types)fail(415,'media_unsupported','This message is not a supported image or audio message.');
+      const types={image:['IMAGE','1'],audio:['AUDIO','3'],file:['FILE','14']}[media.kind];
+      if(!types)fail(415,'media_unsupported','This message is not a supported image, audio or file message.');
       // Isolated SDK OBS adapter: no credential-bearing redirects, arbitrary paths,
       // filenames, unbounded blob() calls, or mutation of the live client fetch.
       // The SDK may register a missing group key from its read helper. Shadow
@@ -215,12 +218,12 @@ export class LineDriver {
       // keys or mutate the shared client's encryption behavior.
       const readE2ee=e2eeView(this.client);
       readE2ee.tryRegisterE2EEGroupKey=readE2ee.registerE2EEKeyPair=()=>fail(409,'media_key_unavailable','An existing decryption key is required; media reads never register keys.');
-      readE2ee.decryptByKeyMaterial=(bytes,key)=>decryptAuthenticatedMedia(readE2ee,bytes,key);
+      readE2ee.decryptByKeyMaterial=(bytes,key)=>decryptAuthenticatedMedia(readE2ee,bytes,key,maxBytes);
       const obs=new this.client.obs.constructor({authToken:this.client.authToken,request:this.client.request,e2ee:readE2ee,fetch:async(info,init)=>{
         const req=new Request(info,init),url=new URL(req.url);
         if(url.origin!=='https://obs.line-apps.com'||!/^\/r\/(?:talk|g2)\/[A-Za-z0-9_./-]+$/.test(url.pathname)||url.search||url.hash||url.username||url.password||req.method!=='GET')fail(415,'media_unsupported','Unsupported media resource.');
         const response=await fetch(new Request(req,{redirect:'error',signal:deadline}));
-        return new Response(await boundedResponse(response,deadline),{headers:response.headers});
+        return new Response(await boundedResponse(response,deadline,maxBytes),{headers:response.headers});
       }});
       let file;
       if(chat.kind==='openchat')file=await obs.downloadMessageData({messageId:message.id,isSquare:true});
@@ -228,13 +231,14 @@ export class LineDriver {
         const response=await this.client.request.request([[11,2,chat.id],[8,3,100]],'getRecentMessagesV2',4,false,'/S4');
         const raw=Array.isArray(response)?response.map(item=>this.client.thrift.rename_thrift('Message',item)).find(m=>String(m.id)===message.id):null;
         if(!raw)fail(409,'media_history_unavailable','Media is outside the latest 100 upstream messages; encrypted metadata is not retained.');
-        if(!types.includes(String(raw.contentType)))fail(415,'media_unsupported',`Upstream message is not ${media.kind==='audio'?'audio':'an image'}.`);
+        if(!types.includes(String(raw.contentType)))fail(415,'media_unsupported',`Upstream message is not ${media.kind==='audio'?'audio':media.kind==='file'?'a file':'an image'}.`);
         if(raw.chunks?.length){
           if(!/^[A-Za-z0-9_-]{1,150}$/.test(raw.contentMetadata?.OID??'')||!/^[A-Za-z0-9_-]{1,80}$/.test(raw.contentMetadata?.SID??''))fail(415,'media_unsupported','Encrypted media locator is unavailable or unsupported.');
           file=await obs.downloadMediaByE2EE(raw);
         }else file=await obs.downloadMessageData({messageId:message.id});
       }
       if(!file)fail(502,'media_unavailable','Media could not be retrieved or decrypted.');
+      if(media.kind==='file')return fileResult(await file.arrayBuffer(),file.name||media.name);
       return media.kind==='audio'?audioResult(await file.arrayBuffer()):imageResult(await file.arrayBuffer());
     });
   }

@@ -200,6 +200,6 @@ CLI_COMMAND send --profile PROFILE_NAME --account ACCOUNT_ID --chat CHAT_ID --ke
 
 ## 画像の取得と Flex メッセージ
 
-保存済み画像と基本ステッカーは `media` / MCP `line_read_image` で、ボイスメッセージ（M4A/3GP、変換・文字起こしなし）は `media` / ゲートウェイ MCP `line_read_audio` で取得します。Talk `send-flex` は送信権限とメッセージごとの承認が必要で、Letter Sealing ではなく通信経路の暗号化を使います。OpenChat Flex は送信前に拒否されます。2026-10-06 の承認済み OA 宛 Flex テストは `INCOMPATIBLE_APP_VERSION` で拒否されました。成功・表示の証拠はなく、すべての相手で非対応とも断定できません。実画像取得の検証は未完了です。[操作と検証結果](CLI.md#images-and-flex-messages)。
+保存済み画像と基本ステッカーは `media` / MCP `line_read_image` で、ボイスメッセージ（M4A/3GP、変換・文字起こしなし）は `media` / ゲートウェイ MCP `line_read_audio` で、ファイル添付（PDF など、最大 20 MiB、無変換）は `media` で取得します。Talk `send-flex` は送信権限とメッセージごとの承認が必要で、Letter Sealing ではなく通信経路の暗号化を使います。OpenChat Flex は送信前に拒否されます。2026-10-06 の承認済み OA 宛 Flex テストは `INCOMPATIBLE_APP_VERSION` で拒否されました。成功・表示の証拠はなく、すべての相手で非対応とも断定できません。実画像取得の検証は未完了です。[操作と検証結果](CLI.md#images-and-flex-messages)。
 
 受信した FLEX / RICH カード（公式アカウントの銀行・決済通知など）は、代替テキストと表示テキストを `text` に、`card` オブジェクトを添えて返します。LINE が読めるテキストを含まない場合は `card.unavailableReason` で理由を示し、空のメッセージには見せません。カードの画像やリンクは取得も開封もしません。[カードのテキスト](CLI.md#images-and-flex-messages)を参照してください。

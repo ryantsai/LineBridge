@@ -53,7 +53,7 @@ export async function gatewayRequest({url,credentials,path,method='GET',body,key
     const reader=response.body?.getReader();
     if(!reader)throw new Error('Missing response');
     const chunks=[];let size=0;
-    try { for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>4*1024*1024)throw new Error('Response limit');chunks.push(Buffer.from(value));} }
+    try { for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>32*1024*1024)throw new Error("Response limit");chunks.push(Buffer.from(value));} }
     catch(error){await reader.cancel().catch(()=>{});throw error;}
     result=JSON.parse(Buffer.concat(chunks).toString('utf8'));
     if(result===null || typeof result!=='object')throw new Error('Invalid response');
