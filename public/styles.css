@@ -423,6 +423,7 @@ body:has(dialog[open]){overflow:hidden}
 .scope-main{display:grid;flex:1;min-width:0}
 .scope-main strong{font-size:13.5px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .scope-main code{font-size:11.5px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.allow-send{display:inline-flex;align-items:center;flex-shrink:0;gap:6px;margin:0;font-size:12px;cursor:pointer}
 .status-line{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:13.5px;font-weight:600}
 .status-line.good{color:var(--accent-text)}
 .status-line.warn{color:var(--warn-text)}

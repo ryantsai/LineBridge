@@ -270,3 +270,11 @@ test('startup waits for state and leaves another modal alone',()=>{
   f.context.state=state;state.accounts=[];f.context.document.querySelector=()=>({open:true});
   f.context.initializeStartup();assert.equal(f.context.startupChecked,false);
 });
+
+test('the chat list labels a managed chat the AI may read but not send to, and follows a changed sending scope',async()=>{
+  const f=fixture();f.account.localSetup={grantActive:true,chatIds:['synthetic-old','synthetic-new'],sendChatIds:['synthetic-old']};
+  await f.context.refresh();const labels=()=>[...f.node('#chat-list').innerHTML.matchAll(/<span>([^<]*)<\/span><\/label>/g)].map(m=>m[1]);
+  assert.deepEqual(labels(),['AI','AI 僅讀取']);
+  f.context.state=structuredClone(f.context.state);f.account.localSetup.sendChatIds=['synthetic-old','synthetic-new'];
+  await f.context.refresh();assert.deepEqual(labels(),['AI','AI']);
+});

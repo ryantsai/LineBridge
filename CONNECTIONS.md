@@ -13,7 +13,7 @@ ON requires an active, matching protected profile. Missing, revoked, expired, or
 locked setup produces an actionable error and opens the setup wizard, never
 automatic enrollment or replacement credentials. If enabling a previously
 disabled chat would also grant it to a manual/remote token or token-free local
-client, the toggle stops; review those clients' scopes under **AI 存取** first. The same check applies when the setup wizard first enables Local AI setup and when automatic monitoring adds a newly discovered chat; such chats are skipped and named in the discovery warning.
+client, the toggle stops; review those clients' scopes under **AI 存取** first. The same check applies when the setup wizard first enables Local AI setup and when automatic monitoring adds a newly discovered chat; such chats are skipped and named in the discovery warning. Automatic monitoring adds a new chat for reading only; chats already in the profile keep the permission they have.
 OFF remains available with missing or locked credentials. Existing manual-only
 configurations must explicitly enable managed Local AI setup before using ON in
 this dashboard flow.
@@ -29,6 +29,17 @@ monitoring and AI access will stop. Chats monitored outside the managed scope
 confirmation reconciles them. The same ownership, conflict and stale-scope checks
 as a single toggle apply; narrowing never waits on a locked profile.
 
+To let the local AI send to an automatically added chat, tick **允許傳送** beside
+it in the wizard's confirmation step and choose **更新範圍**. The request then
+carries the complete `sendChatIds` list and the `currentSendChatIds` it was
+reviewed against; both must be present, every ID must be in `chatIds`, and a
+concurrent change is refused with `chat_access_changed`. An update without them
+keeps the sending permission of every chat already in the scope, and chats it
+adds may send. Allowing sending needs the unlocked profile and is audited per
+chat. Turning a chat's AI toggle on also grants read and send, as its
+confirmation says. Disabling and enabling Local AI setup again keeps read-only
+chats read-only unless they are ticked.
+
 Saved authorization and LINE receiver health are separate. A saved toggle does
 not prove live reception; consult each monitor stream's fresh success/error
 evidence. The permission request has a deadline and does not wait for LINE polls.
@@ -39,6 +50,8 @@ and the current snapshot from the chat's `/access` endpoint; the old bare
 `{enabled: true}` request is rejected.
 
 LineBridge runs on your computer and reaches LINE here. An AI controlling this computer's terminal can use the loopback gateway; a remote cloud AI needs a reachable gateway. The portable bundle includes Node and a tray launcher on Windows/macOS; Linux is headless-only. Tunnel helpers are optional separate installations available through the dashboard. Scoped, expiring Bearer tokens are required by default, including localhost. Create one under **AI 存取**; read grants include archive search, while send grants are independent.
+
+To let a manual token send to fewer chats than it can read, choose **編輯範圍** on it, keep **傳送** on and set **傳送範圍** to **指定聊天室**; **與讀取相同** (the default) makes sending follow the read scope. The dashboard-only `POST /admin/tokens` and `PUT /admin/tokens/:id/grants` accept this as an optional `sendChatIds` list in a grant. It needs `send: true`, at least one chat, no duplicates, and only chats in `chatIds` when that is given. An update that omits a stored `sendChatIds` while `send` stays on is refused with `send_scope_omitted`; to make sending follow the read scope again, also list that account ID in the top-level `sendFollowsRead` array. `currentGrants` must include the current `sendChatIds`, and a concurrent change is refused with `token_scope_changed`.
 
 For portable installs, put the chosen official connector on PATH before starting LineBridge, or set its absolute path using `LINE_BRIDGE_CLOUDFLARED`, `LINE_BRIDGE_TAILSCALE` or `LINE_BRIDGE_NGROK`. The ngrok preparation button can also install its verified binary into the data directory. Account binding and local CLI use do not require a connector.
 
