@@ -173,7 +173,7 @@ node bin/linebridge.mjs status   # 確認 status: running
 
 精靈的聊天室清單可依名稱、類型或 ID 搜尋，篩選不會取消已勾選的聊天室。選用「自動加入新聊天室」並確認後，監聽期間每 5 分鐘探索新的一對一、群組與 OpenChat（失敗時逐步延長，最長 60 分鐘），加入本機 profile 的讀取 + 傳送授權並封存新訊息。目前未勾選的聊天室仍排除在外；其他 AI 用戶端或免權杖本機存取也會取得的新聊天室會略過並顯示警告，自動加入上限為 1,000 個；停止監聽、帳號離線或授權撤銷／到期時不會自動加入新聊天室。
 
-專用 profile 限同一個本機閘道及確認過的聊天室。監控指定、read/send grant 與本機受保護的 profile 是不同層次；只有監控指定不代表既有 token 已有權限。有效的本機 AI 設定可用聊天室 AI 開關同步監控與 managed grant，或重新開啟設定精靈，在 v0.7.7 起的「更新範圍」確認新增／移除項目；保留原 profile、token 與到期日，不必停用或重新登錄。此操作不會續期。缺少、鎖定、撤銷或過期的 profile 應依介面提示處理，不可自動建立新授權。手動／遠端 client 的 grant 須另行審查，詳見 [範圍更新](CONNECTIONS.md#chat-toggles-and-managed-local-ai-access)。關閉「自動加入新聊天室」會保留已加入的聊天室；停用本機 AI 設定則立即撤銷授權。`auth forget` 只移除本機 profile，不撤銷伺服器 token。LINE 配對、權限確認及必要的 OS 授權提示需要使用者操作。
+專用 profile 限同一個本機閘道及確認過的聊天室。監控指定、read/send grant 與本機受保護的 profile 是不同層次；只有監控指定不代表既有 token 已有權限。有效的本機 AI 設定可用聊天室 AI 開關同步監控與 managed grant，或重新開啟設定精靈，在 v0.7.7 起的「更新範圍」確認新增／移除項目；保留原 profile、token 與到期日，不必停用或重新登錄。此操作不會續期。缺少、鎖定、撤銷或過期的 profile 應依介面提示處理，不可自動建立新授權。手動／遠端 client 的 grant 須另行審查；手動權杖可在「AI 存取」用「提前到期」縮短期限，但不能延長，權杖字串不變。詳見 [範圍更新](CONNECTIONS.md#chat-toggles-and-managed-local-ai-access)。關閉「自動加入新聊天室」會保留已加入的聊天室；停用本機 AI 設定則立即撤銷授權。`auth forget` 只移除本機 profile，不撤銷伺服器 token。LINE 配對、權限確認及必要的 OS 授權提示需要使用者操作。
 
 ## 資料指令與接收驗證
 

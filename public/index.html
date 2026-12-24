@@ -320,6 +320,16 @@
     </form>
   </dialog>
 
+  <dialog id="token-expiry-dialog" aria-labelledby="token-expiry-title">
+    <form id="token-expiry-form">
+      <div class="dialog-head"><h2 id="token-expiry-title">提前權杖到期</h2><button type="button" class="icon-btn" data-close="token-expiry-dialog" data-icon="x" aria-label="關閉"></button></div>
+      <p class="dialog-note" id="token-expiry-name"></p>
+      <label class="field"><span>新的到期時間（臺北時間）</span><input name="expiresAt" type="datetime-local" required></label>
+      <p class="dialog-note">只能提前，之後無法延後；權杖字串與授權範圍不變。若要立即停用，請撤銷權杖。</p>
+      <button class="btn primary full" type="submit">檢視並儲存</button>
+    </form>
+  </dialog>
+
   <dialog id="secret-dialog" aria-labelledby="secret-dialog-title">
     <div class="dialog-head"><h2 id="secret-dialog-title">權杖已建立</h2><button type="button" class="icon-btn" data-close="secret-dialog" data-icon="x" aria-label="關閉"></button></div>
     <p class="note warn" data-icon="alert">只會顯示這一次，請立即複製。</p>

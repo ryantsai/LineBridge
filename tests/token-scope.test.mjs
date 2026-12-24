@@ -9,7 +9,8 @@ import {Hub,digest} from '../server/hub.mjs';
 import {LocalSetup} from '../server/local-setup.mjs';
 import {ChatAccess} from '../server/chat-access.mjs';
 import {createApps} from '../server/app.mjs';
-import {scopeText,scopeChanges,saveTokenScope} from '../public/token-scope.js';
+import {errorText} from '../public/locale.js';
+import {scopeText,scopeChanges,saveTokenScope,shortenTokenExpiry} from '../public/token-scope.js';
 
 // The reported setup: a Local AI managed profile for demo-group, plus remote
 // read-only and read+send tokens created from the AI access page (all chats).
@@ -91,6 +92,63 @@ test('a chat the token already lists stays editable after it is undesignated, bu
   f.update(f.readOnly,[{accountId:f.id,read:true,send:true,chatIds:['demo-group','demo-openchat']}]);
   f.update(f.readOnly,[{accountId:f.id,read:true,send:true,chatIds:['demo-group']}]);
   assert.throws(()=>f.update(f.readOnly,[{accountId:f.id,read:true,send:true,chatIds:['demo-group','demo-openchat']}]),{code:'chat_not_designated'});
+});
+
+test('bringing an expiry forward keeps the bearer, grants and other tokens, and access ends at the new time',async t=>{
+  const f=await fixture(t),row=id=>({...f.store.db.prepare('SELECT * FROM tokens WHERE id=?').get(id)}),before=row(f.readOnly.id),others=()=>f.store.tokens().filter(x=>x.id!==f.readOnly.id),untouched=others();
+  const at=Math.floor(Date.now()/1000)*1000+3600000,local=new Date(at+8*3600000).toISOString().replace('.000Z','+08:00');
+  const saved=f.hub.shortenTokenExpiry(f.readOnly.id,{expiresAt:local});
+  // An offset input is stored as the same UTC instant, in the format createToken writes.
+  assert.equal(saved.expires_at,new Date(at).toISOString());assert.equal(saved.hash,undefined);assert.equal(saved.token,undefined);
+  assert.deepEqual(row(f.readOnly.id),{...before,expires_at:new Date(at).toISOString()});assert.deepEqual(others(),untouched);
+  assert.ok(f.hub.authenticate(f.readOnly.token));
+  const audits=f.store.audits().filter(a=>a.action==='token.expiry');assert.equal(audits.length,1);assert.equal(audits[0].outcome,'ok');
+  t.mock.timers.enable({apis:['Date'],now:at});
+  assert.throws(()=>f.hub.authenticate(f.readOnly.token),{code:'invalid_token'});assert.ok(f.hub.authenticate(f.readSend.token));
+});
+
+test('expiry edits fail closed on extension, equal, past, malformed, inactive or managed input',async t=>{
+  const f=await fixture(t),now=Date.now(),soon=new Date(now+3600000).toISOString(),expiry=Date.parse(f.readOnly.expires_at),before=f.store.tokens();
+  t.mock.timers.enable({apis:['Date'],now});
+  const shorten=(id,expiresAt,extra={})=>f.hub.shortenTokenExpiry(id,{expiresAt,...extra});
+  for(const value of [expiry+1,expiry])assert.throws(()=>shorten(f.readOnly.id,new Date(value).toISOString()),{code:'expiry_not_earlier',status:400});
+  // Later wall-clock text can be an equal instant; compare instants, never strings.
+  assert.throws(()=>shorten(f.readOnly.id,new Date(expiry+8*3600000).toISOString().replace('Z','+08:00')),{code:'expiry_not_earlier'});
+  for(const value of [now-1,now])assert.throws(()=>shorten(f.readOnly.id,new Date(value).toISOString()),{code:'expiry_past',status:400});
+  for(const bad of [undefined,null,'',now+3600000,soon.slice(0,-1),soon.slice(0,10),soon.replace('T',' '),soon.replace('Z','+0800'),soon.replace('Z','+15:00'),` ${soon}`,'2027-02-30T00:00:00Z','tomorrow'])assert.throws(()=>shorten(f.readOnly.id,bad),{name:'ZodError'},String(bad));
+  assert.throws(()=>shorten(f.readOnly.id,soon,{grants:[]}),{name:'ZodError'});
+  assert.throws(()=>shorten('missing',soon),{code:'token_not_found'});
+  assert.throws(()=>shorten(f.setup.record(f.id).tokenId,soon),{code:'managed_token'});
+  assert.deepEqual(f.store.tokens(),before);
+  f.store.revoke(f.readSend.id);assert.throws(()=>shorten(f.readSend.id,soon),{code:'token_inactive'});
+  f.store.db.prepare('UPDATE tokens SET expires_at=? WHERE id=?').run('2000-01-01T00:00:00.000Z',f.readOnly.id);assert.throws(()=>shorten(f.readOnly.id,soon),{code:'token_inactive'});
+  assert.equal(f.store.token(f.readOnly.id).expires_at,'2000-01-01T00:00:00.000Z');assert.equal(f.store.audits().filter(a=>a.action==='token.expiry').length,0);
+  for(const code of ['expiry_not_earlier','expiry_past'])assert.doesNotMatch(errorText(code),new RegExp(code));
+});
+
+test('HTTP token expiry update requires dashboard session and origin, and reports clear errors',async t=>{
+  const probe=createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));
+  const f=await fixture(t),apps=createApps({hub:f.hub,localSetup:f.setup,tunnels:{config:()=>({provider:'local'})},root:resolve('.'),adminPort:port}),server=apps.admin.listen(port,'127.0.0.1');await new Promise(r=>server.once('listening',r));t.after(()=>{server.closeAllConnections();server.close();});
+  const base=`http://127.0.0.1:${port}`,route=`${base}/admin/tokens/${f.readOnly.id}/expiry`,expiresAt=new Date(Date.now()+3600000).toISOString(),body=JSON.stringify({expiresAt});
+  assert.equal((await fetch(route,{method:'PUT',headers:{'Content-Type':'application/json'},body})).status,401);
+  const cookie=(await fetch(base)).headers.get('set-cookie').split(';')[0],headers={Cookie:cookie,'Content-Type':'application/json'};
+  assert.equal((await fetch(route,{method:'PUT',headers,body})).status,403);assert.equal(f.store.token(f.readOnly.id).expires_at,f.readOnly.expires_at);
+  Object.assign(headers,{Origin:base,'X-Line-Bridge':'dashboard'});
+  const put=async value=>{const response=await fetch(route,{method:'PUT',headers,body:JSON.stringify({expiresAt:value})});return {status:response.status,body:await response.json()};};
+  const malformed=await put('2027-01-01T00:00:00');assert.equal(malformed.status,400);assert.equal(malformed.body.error,'invalid_input');assert.equal(malformed.body.field,'expiresAt');
+  const saved=await put(expiresAt);assert.equal(saved.status,200);assert.equal(saved.body.expires_at,expiresAt);assert.equal(saved.body.hash,undefined);assert.equal(saved.body.token,undefined);
+  const extend=await put(f.readOnly.expires_at);assert.equal(extend.status,400);assert.equal(extend.body.error,'expiry_not_earlier');
+  assert.equal(f.store.token(f.readOnly.id).expires_at,expiresAt);assert.ok(f.hub.authenticate(f.readOnly.token));
+});
+
+test('browser sends one confirmed Taipei-time expiry',async()=>{
+  const token={id:'tok/1',name:'NAS read',expires_at:'2027-01-08T00:00:00.000Z'},requests=[];let message;
+  const request=async(path,options)=>{requests.push([path,options]);return {id:'tok/1'};};
+  assert.deepEqual(await shortenTokenExpiry({token,value:'2027-01-02T09:30',request,confirm:text=>{message=text;return false;}}),{cancelled:true});
+  await assert.rejects(shortenTokenExpiry({token,value:'',request,confirm:()=>assert.fail('No confirmation without a time')}),RangeError);assert.equal(requests.length,0);
+  assert.match(message,/NAS read/);assert.match(message,/2027-01-02 09:30/);assert.match(message,/無法延後/);
+  assert.equal((await shortenTokenExpiry({token,value:'2027-01-02T09:30',request,confirm:()=>true})).saved,true);assert.equal(requests.length,1);
+  assert.equal(requests[0][0],'/tokens/tok%2F1/expiry');assert.equal(requests[0][1].method,'PUT');assert.deepEqual(JSON.parse(requests[0][1].body),{expiresAt:'2027-01-02T09:30:00+08:00'});
 });
 
 test('HTTP token scope update requires dashboard session, origin, explicit confirmation and the current grants',async t=>{
