@@ -69,11 +69,12 @@ export class LineDriver {
     transport ??= (url, init) => lineFetch(url, { ...init, dispatcher: this.dispatcher });
     this.client = new BaseClient({ device: account.device, storage, legy: { encrypted: 'auto' },
       fetch: async request => {
+        rpcGuard.retainSignal(request.signal);
         const signal = AbortSignal.any([this.abort.signal, request.signal, this.requestSignal.getStore()].filter(Boolean));
         const body = ['GET', 'HEAD'].includes(request.method) ? undefined : await request.arrayBuffer();
         return transport(request.url, { method: request.method, headers: request.headers, body, redirect: request.redirect, signal });
       } });
-    guardRpcTransport(this.client,{driverSignal:this.abort.signal,receiverSignal:()=>this.requestSignal.getStore(),networkTransport});
+    const rpcGuard=guardRpcTransport(this.client,{driverSignal:this.abort.signal,receiverSignal:()=>this.requestSignal.getStore(),networkTransport});
     this.client.on('qrcall', url => events.qr(url));
     this.client.on('pincall', pin => events.pin(String(pin)));
     this.client.on('update:authtoken', token => {

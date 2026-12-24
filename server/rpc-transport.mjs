@@ -9,12 +9,16 @@ export function rpcDiagnostic(error){return error&&typeof error==='object'?{...d
 // telemetry. Nested refresh/retry RPCs keep their own effective SDK deadline.
 export function guardRpcTransport(client,{driverSignal,receiverSignal=()=>undefined,networkTransport='custom'}={}){
   const context=new AsyncLocalStorage(),request=client.request,core=request.requestCore.bind(request);
+  // Node links Request and AbortSignal.any signals weakly. Without a strong
+  // reference, GC during a body read drops the link and the deadline never fires.
+  const active=new Set();
   request.requestCore=function(...args){
     const path=args[0],started=Date.now(),state={metadata:{
       endpointClass:path==='/SYNC4'?'talk_sync':['/S3','/S4'].includes(path)?'talk':['/SQ1','/SQS1'].includes(path)?'square':'other',
       rpcTransport:'plain',networkTransport,
       rpcTimeoutMs:args[8]??client.config.timeout,rpcTimeoutSource:args[8]===undefined?'sdk_default':'request'
     }};
+    active.add(state);
     return context.run(state,async()=>{
       try{return await core(...args);}
       catch(error){
@@ -28,7 +32,7 @@ export function guardRpcTransport(client,{driverSignal,receiverSignal=()=>undefi
         if(meta.responseParse==='invalid_thrift'||meta.responseParse==='invalid_legy')error=new Error('LINE response could not be decoded');
         if(error&&typeof error==='object'&&!diagnostics.has(error))diagnostics.set(error,rpcMetadata({...meta,rpcDurationMs:Math.max(0,Date.now()-started)}));
         throw error;
-      }finally{state.cleanup?.();}
+      }finally{active.delete(state);state.cleanup?.();}
     });
   };
   function observe(response,layer){
@@ -91,4 +95,5 @@ export function guardRpcTransport(client,{driverSignal,receiverSignal=()=>undefi
     try{return readThrift(...args);}
     catch(error){const meta=context.getStore()?.metadata;if(meta)meta.responseParse='invalid_thrift';throw error;}
   };
+  return {retainSignal:signal=>{const state=context.getStore();if(state)state.signal=signal;}};
 }

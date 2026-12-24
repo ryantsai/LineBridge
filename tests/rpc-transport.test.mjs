@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import {setFlagsFromString} from 'node:v8';
+import {runInNewContext} from 'node:vm';
 import {syncBuiltinESMExports} from 'node:module';
 import {Protocols,LINEStruct} from '@evex/linejs/thrift';
 import {LineDriver} from '../server/drivers.mjs';
@@ -34,6 +36,16 @@ function legyDriver(t,respond){
 }
 const emptyTalk=client=>client.thrift.writeThrift([[12,0,[[12,1,[[15,1,[12,[]]]]]]]],'sync',Protocols[4]);
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
+test('a stalled response body still reaches its deadline after garbage collection',async t=>{
+  setFlagsFromString('--expose-gc');const gc=runInNewContext('gc');
+  for(const encrypted of [false,true]){
+    const d=driver(t,async(_url,{signal})=>new Response(new ReadableStream({start(controller){signal.addEventListener('abort',()=>controller.error(signal.reason),{once:true});}})),encrypted);
+    let error;const poll=d.client.talk.sync({revision:1,timeout:100}).catch(e=>{error=e;});
+    const collect=setInterval(gc,10);
+    try{await Promise.race([poll,new Promise(resolve=>setTimeout(resolve,2000))]);}finally{clearInterval(collect);}
+    assert.equal(error?.name,'TimeoutError',encrypted?'LEGY':'plain');
+  }
+});
 test('actual SDK plain and LEGY requests retain their deadline, including response body reads',async t=>{
   for(const encrypted of [false,true])for(const bodyPending of [false,true]){
     let seen;
