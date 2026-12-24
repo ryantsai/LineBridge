@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {validateArchive} from '../scripts/package.mjs';
+import {packInfo,validateArchive} from '../scripts/package.mjs';
 import {npm} from '../scripts/npm.mjs';
 import {VERSION} from '../server/version.mjs';
+test('pack metadata is read from both the npm 11 array and the npm 12 object keyed by package name',()=>{
+  const info={name:'line-bridge',filename:'line-bridge-0.0.0.tgz',files:[]};
+  assert.deepEqual(packInfo(JSON.stringify([info])),info);
+  assert.deepEqual(packInfo(JSON.stringify({'line-bridge':info})),info);
+});
 test('npm archive contains only the portable application and no desktop, private data or executables',()=>{
-  const [pack]=JSON.parse(npm(['pack','--dry-run','--json','--ignore-scripts'],{cwd:process.cwd()}));validateArchive(pack.files);
+  const pack=packInfo(npm(['pack','--dry-run','--json','--ignore-scripts'],{cwd:process.cwd()}));validateArchive(pack.files);
   assert.equal(pack.name,'line-bridge');assert.equal(pack.version,VERSION);
   assert.equal(JSON.parse(readFileSync('package.json','utf8')).license,'MIT');
   assert.ok(pack.files.some(file=>file.path==='LICENSE'));
