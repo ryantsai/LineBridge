@@ -16,9 +16,9 @@ function hero(){
 export function createWizard(ctx){
   const {escape,action,nice,avatar}=ctx;
   const root=document.querySelector('#wizard-content');
-  let step=1,mode='welcome',waiting=false,awaitingNew=false,lastPicker='',lastConnect='',draftAccount=null,rooms=[],chosen=new Set(),busy=false,chatSearch='',autoMonitorNewChats=false,lastScope='',view='';
+  let step=1,mode='welcome',waiting=false,awaitingNew=false,lastPicker='',lastConnect='',draftAccount=null,rooms=[],chosen=new Set(),allowed=new Set(),busy=false,chatSearch='',autoMonitorNewChats=false,lastScope='',view='';
   const account=()=>ctx.getState()?.accounts.find(a=>a.id===ctx.getSelected());
-  const setupSignature=setup=>JSON.stringify([setup?.chatIds,setup?.autoMonitorNewChats,setup?.phase,setup?.grantActive]);
+  const setupSignature=setup=>JSON.stringify([setup?.chatIds,setup?.sendChatIds,setup?.autoMonitorNewChats,setup?.phase,setup?.grantActive]);
   function listen(selector,job){root.querySelector(selector)?.addEventListener('click',()=>action(job));}
   // Re-rendering the same view (status polling, search) must not replay motion.
   function paint(next,html){
@@ -67,7 +67,7 @@ export function createWizard(ctx){
       listen('#wizard-back',()=>{mode='stored';waiting=false;render();});listen('#wizard-resume',()=>ctx.connect(false));listen('#wizard-login',()=>ctx.connect(true));listen('#wizard-next',()=>{step=2;waiting=false;render();});return;
     }
     if(draftAccount!==a.id){
-      draftAccount=a.id;rooms=ctx.getChats();
+      draftAccount=a.id;rooms=ctx.getChats();allowed=new Set();
       const monitored=rooms.filter(c=>c.enabled).map(c=>c.id),setup=a.localSetup;
       // An active scope also starts with rooms monitored outside it (older toggles),
       // so confirming reconciles them instead of silently stopping their reception.
@@ -76,7 +76,7 @@ export function createWizard(ctx){
     }
     if(step===2){
       const searching=root.querySelector('#setup-chat-search')===document.activeElement;
-      paint('chats',frame('選擇聊天室','AI 只能存取你勾選的聊天室。',`<div class="picker-tools"><div class="input-icon">${icon('search')}<label class="sr-only" for="setup-chat-search">搜尋聊天室名稱、類型或 ID</label><input id="setup-chat-search" type="search" placeholder="搜尋名稱、類型或 ID" value="${escape(chatSearch)}"></div><button class="btn" id="setup-discover" ${busy?'disabled':''}>${icon('refresh',busy?'spin':'')}探索</button><button class="btn ghost" id="setup-manual" ${busy?'disabled':''}>${icon('plus')}新增 ID</button></div><p class="picker-count" id="setup-chat-count" role="status" aria-live="polite"></p><div class="picker-list" id="setup-chat-list"></div><label class="toggle-card"><input type="checkbox" class="switch" id="setup-auto-monitor" ${autoMonitorNewChats?'checked':''} ${busy?'disabled':''}><span><strong>自動加入新聊天室</strong><small>監聽時每 5 分鐘探索一次（失敗時延長，最長 60 分鐘）；新的一對一、群組與 OpenChat 會自動開放 AI 讀取與傳送並封存，但其他 AI 用戶端也會取得的聊天室會略過並提示。</small></span></label>`,bottom('返回','下一步',busy||!chosen.size),chip(a)));
+      paint('chats',frame('選擇聊天室','AI 只能存取你勾選的聊天室。',`<div class="picker-tools"><div class="input-icon">${icon('search')}<label class="sr-only" for="setup-chat-search">搜尋聊天室名稱、類型或 ID</label><input id="setup-chat-search" type="search" placeholder="搜尋名稱、類型或 ID" value="${escape(chatSearch)}"></div><button class="btn" id="setup-discover" ${busy?'disabled':''}>${icon('refresh',busy?'spin':'')}探索</button><button class="btn ghost" id="setup-manual" ${busy?'disabled':''}>${icon('plus')}新增 ID</button></div><p class="picker-count" id="setup-chat-count" role="status" aria-live="polite"></p><div class="picker-list" id="setup-chat-list"></div><label class="toggle-card"><input type="checkbox" class="switch" id="setup-auto-monitor" ${autoMonitorNewChats?'checked':''} ${busy?'disabled':''}><span><strong>自動加入新聊天室</strong><small>監聽時每 5 分鐘探索一次（失敗時延長，最長 60 分鐘）；新的一對一、群組與 OpenChat 會自動開放 AI 讀取並封存，不開放傳送；要傳送可之後在「確認授權」逐一允許。其他 AI 用戶端也會取得的聊天室會略過並提示。</small></span></label>`,bottom('返回','下一步',busy||!chosen.size),chip(a)));
       const search=root.querySelector('#setup-chat-search');
       search.addEventListener('input',()=>{chatSearch=search.value;renderChatList();});
       root.querySelector('#setup-auto-monitor').addEventListener('change',event=>{autoMonitorNewChats=event.target.checked;});
@@ -88,20 +88,23 @@ export function createWizard(ctx){
     const setup=a.localSetup??{phase:'not_enabled'},selected=rooms.filter(c=>chosen.has(c.id)),saved=new Set(setup.chatIds??[]);
     lastScope=setupSignature(setup);
     const active=setup.grantActive===true,hasSetup=!['not_enabled','revoked'].includes(setup.phase);
-    const unchanged=chosen.size===saved.size&&[...saved].every(id=>chosen.has(id))&&autoMonitorNewChats===(setup.autoMonitorNewChats===true);
+    // A chat kept from an earlier scope stays read-only until the user allows sending here.
+    const readOnly=id=>saved.has(id)&&!setup.sendChatIds.includes(id),sends=[...chosen].filter(id=>!readOnly(id)||allowed.has(id)),reads=chosen.size-sends.length;
+    const unchanged=!sends.some(readOnly)&&chosen.size===saved.size&&[...saved].every(id=>chosen.has(id))&&autoMonitorNewChats===(setup.autoMonitorNewChats===true);
     // An active profile is updated in place: same profile and bearer, no new credential.
     const updating=active&&!unchanged,stopping=rooms.filter(c=>c.enabled&&!chosen.has(c.id));
     const blocked=busy||(updating?!selected.length||selected.length!==chosen.size:!active&&(hasSetup||!selected.length||selected.length!==chosen.size||a.status!=='connected'));
-    const reach=`本機 AI 可讀取並傳送訊息到以上聊天室${autoMonitorNewChats?'與之後新發現的聊天室':''}`;
-    paint('confirm',frame('確認授權','只限這台電腦上的 AI 使用。',`<dl class="summary"><div><dt>帳號</dt><dd>${escape(accountName(a))}<code title="${escape(a.id)}">${escape(a.id)}</code></dd></div><div><dt>權限</dt><dd><span class="chip good">讀取</span><span class="chip good">搜尋</span><span class="chip good">傳送</span></dd></div><div><dt>期限</dt><dd>${active&&setup.expiresAt?`${escape(new Date(setup.expiresAt).toLocaleDateString('zh-TW'))} 到期`:'90 天'}</dd></div><div><dt>新聊天室</dt><dd>${autoMonitorNewChats?'自動加入':'手動加入'}</dd></div></dl><div class="scope"><div class="scope-head">聊天室<span class="count">${selected.length}</span></div><ul class="scope-list">${selected.map(c=>`<li>${avatar(chatName(c),c.id,'sm')}<span class="scope-main"><strong>${escape(chatName(c))}</strong><code>${escape(c.id)}</code></span>${active&&!saved.has(c.id)?'<span class="tag good">新增</span>':''}<span class="tag">${escape(nice(c.kind))}</span></li>`).join('')}</ul></div>${stopping.length?`<p class="note warn">${icon('alert')}<span>將停止監控並移除 AI 存取：${stopping.map(c=>escape(chatName(c))).join('、')}</span></p>`:''}<p class="note">${icon('info')}<span>${active?`${reach}，並持續接收與加密封存。${updating?'更新範圍會沿用現有的設定檔與憑證，AI 不需重新連線。':''}`:`啟用後，${reach}，並開始接收與加密封存。${setup.phase==='enabled'?'目前的授權已到期或撤銷；請先停用並移除憑證，再重新啟用。':''}`}</span></p><div id="setup-status" role="status" aria-live="polite"></div>${hasSetup?`<button class="btn danger sm" id="setup-revoke" ${busy?'disabled':''}>${icon('power')}停用並移除憑證</button>`:''}<div id="setup-ai-instructions"></div><button class="link-btn" id="setup-advanced">需要雲端 AI？前往 AI 存取${icon('arrowRight')}</button>`,bottom('修改',!active?'啟用':updating?'更新範圍':'完成',blocked,active&&!updating),chip(a)));
+    const reach=`本機 AI 可讀取以上聊天室，${reads?sends.length?`並傳送訊息到其中 ${sends.length} 個`:'但不能傳送訊息':'並傳送訊息'}${autoMonitorNewChats?'；之後新發現的聊天室只開放讀取':''}`;
+    paint('confirm',frame('確認授權','只限這台電腦上的 AI 使用。',`<dl class="summary"><div><dt>帳號</dt><dd>${escape(accountName(a))}<code title="${escape(a.id)}">${escape(a.id)}</code></dd></div><div><dt>權限</dt><dd><span class="chip good">讀取</span><span class="chip good">搜尋</span>${sends.length?`<span class="chip good">傳送${reads?`（${sends.length} / ${chosen.size}）`:''}</span>`:''}</dd></div><div><dt>期限</dt><dd>${active&&setup.expiresAt?`${escape(new Date(setup.expiresAt).toLocaleDateString('zh-TW'))} 到期`:'90 天'}</dd></div><div><dt>新聊天室</dt><dd>${autoMonitorNewChats?'自動加入（僅讀取）':'手動加入'}</dd></div></dl><div class="scope"><div class="scope-head">聊天室<span class="count">${selected.length}</span></div><ul class="scope-list">${selected.map(c=>`<li>${avatar(chatName(c),c.id,'sm')}<span class="scope-main"><strong>${escape(chatName(c))}</strong><code>${escape(c.id)}</code></span>${active&&!saved.has(c.id)?'<span class="tag good">新增</span>':''}${readOnly(c.id)?`<span class="tag">僅讀取</span><label class="allow-send"><input type="checkbox" data-allow-send="${escape(c.id)}"${allowed.has(c.id)?' checked':''} aria-label="允許傳送：${escape(chatName(c))}" ${busy?'disabled':''}>允許傳送</label>`:''}<span class="tag">${escape(nice(c.kind))}</span></li>`).join('')}</ul></div>${stopping.length?`<p class="note warn">${icon('alert')}<span>將停止監控並移除 AI 存取：${stopping.map(c=>escape(chatName(c))).join('、')}</span></p>`:''}<p class="note">${icon('info')}<span>${active?`${reach}，並持續接收與加密封存。${updating?'更新範圍會沿用現有的設定檔與憑證，AI 不需重新連線。':''}`:`啟用後，${reach}，並開始接收與加密封存。${setup.phase==='enabled'?'目前的授權已到期或撤銷；請先停用並移除憑證，再重新啟用。':''}`}</span></p><div id="setup-status" role="status" aria-live="polite"></div>${hasSetup?`<button class="btn danger sm" id="setup-revoke" ${busy?'disabled':''}>${icon('power')}停用並移除憑證</button>`:''}<div id="setup-ai-instructions"></div><button class="link-btn" id="setup-advanced">需要雲端 AI？前往 AI 存取${icon('arrowRight')}</button>`,bottom('修改',!active?'啟用':updating?'更新範圍':'完成',blocked,active&&!updating),chip(a)));
     renderStatus();
+    root.querySelectorAll('[data-allow-send]').forEach(el=>el.addEventListener('change',()=>{const id=el.dataset.allowSend;if(el.checked)allowed.add(id);else allowed.delete(id);render();[...root.querySelectorAll('[data-allow-send]')].find(next=>next.dataset.allowSend===id)?.focus();}));
     listen('#wizard-back',()=>{step=2;render();});
     listen('#setup-advanced',()=>ctx.go('access'));
     listen('#wizard-next',async()=>{
       if(busy)return;if(active&&!updating){ctx.go('dashboard');return;}busy=true;render();
       try{
-        if(updating)await ctx.updateScope(a.id,{chatIds:[...chosen],currentChatIds:setup.chatIds??[],autoMonitorNewChats,confirmed:true});
-        else await ctx.enable(a.id,{chatIds:[...chosen],read:true,send:true,confirmed:true,autoMonitorNewChats});
+        if(updating)await ctx.updateScope(a.id,{chatIds:[...chosen],currentChatIds:setup.chatIds??[],sendChatIds:sends,currentSendChatIds:setup.sendChatIds??[],autoMonitorNewChats,confirmed:true});
+        else await ctx.enable(a.id,{chatIds:[...chosen],sendChatIds:sends,read:true,send:true,confirmed:true,autoMonitorNewChats});
       }finally{busy=false;render();}
     });
     listen('#setup-revoke',async()=>{if(busy)return;busy=true;render();try{await ctx.revoke(a.id);}finally{busy=false;render();}});
@@ -131,7 +134,7 @@ export function createWizard(ctx){
     sync(){
       if(waiting&&!awaitingNew&&account()?.status==='connected'){waiting=false;step=2;render();}
       else if(step===2){const next=ctx.getChats();if(JSON.stringify(next)!==JSON.stringify(rooms)){rooms=next;render();}}
-      else if(step===3){const setup=account()?.localSetup,scope=setupSignature(setup);if(scope!==lastScope){if(setup?.grantActive){rooms=ctx.getChats();chosen=new Set(setup.chatIds);autoMonitorNewChats=setup.autoMonitorNewChats===true;}render();}else renderStatus();}
+      else if(step===3){const setup=account()?.localSetup,scope=setupSignature(setup);if(scope!==lastScope){if(setup?.grantActive){rooms=ctx.getChats();chosen=new Set(setup.chatIds);allowed=new Set();autoMonitorNewChats=setup.autoMonitorNewChats===true;}render();}else renderStatus();}
       else if(step===1&&mode==='stored'){const next=JSON.stringify((ctx.getState()?.accounts ?? []).map(a=>[a.id,a.status,a.profile?.displayName]));if(next!==lastPicker)render();}
       else if(step===1&&mode==='welcome'){const stored=root.querySelector('#wizard-stored');if(stored)stored.hidden=!ctx.getState()?.accounts.length;}
       else if(step===1){const a=account();if(JSON.stringify([a?.status,a?.canResume])!==lastConnect)render();}

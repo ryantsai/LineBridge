@@ -138,7 +138,8 @@ $('#account-dialog').addEventListener('cancel',()=>wizard.cancelNewAccount());
 async function refresh(){
   if(refreshRunning)return;refreshRunning=true;
   try {
-    state=await api('/state');$('#service-error').hidden=true;$('#local-status').classList.remove('offline');$('#local-status-text').textContent='運作中';$('#local-status').title=`本機服務運作中 · ${state.vault}`;
+    const sends=()=>JSON.stringify(state?.accounts.find(a=>a.id===selectedAccount)?.localSetup?.sendChatIds),before=sends();
+    state=await api('/state');if(sends()!==before)chatListRefreshPending=true;$('#service-error').hidden=true;$('#local-status').classList.remove('offline');$('#local-status-text').textContent='運作中';$('#local-status').title=`本機服務運作中 · ${state.vault}`;
     $('#app-version').textContent=`v${state.version}`;$('#app-version').title=`LineBridge ${state.version}`;$('#app-version').hidden=false;
     const selected=state.accounts.find(a=>a.id===selectedAccount);
     if(selected?.discovery&&observedDiscoveries.get(selected.id)!==selected.discovery.at){
@@ -214,11 +215,11 @@ function renderAccountPane(){
 }
 function renderAutoMonitorSetting(a){
   const toggle=$('#account-auto-monitor');if(!toggle||!a)return;
-  const active=!!a.localSetup?.grantActive,mismatch=active&&a.localSetup.selectionChanged===true;
+  const active=!!a.localSetup?.grantActive,mismatch=active&&a.localSetup.selectionChanged===true,readOnly=active&&a.localSetup.sendChatIds.length<a.localSetup.chatIds.length;
   if(!savingAutoMonitor.has(a.id))toggle.checked=active&&a.localSetup.autoMonitorNewChats===true;
   toggle.disabled=!active||savingAutoMonitor.has(a.id);
-  $('#account-auto-monitor-help').textContent=active?`監聽時每 5 分鐘探索（失敗時延長，最長 60 分鐘）；新聊天室會自動開放 AI 讀取與傳送並封存。關閉後保留已加入的聊天室。${mismatch?' 監控中的聊天室與本機 AI 授權範圍不一致，請用設定精靈確認並更新範圍。':''}`:'先完成設定精靈並啟用本機 AI，即可自動加入新聊天室。';
-  $('#account-setup').hidden=active&&!mismatch;
+  $('#account-auto-monitor-help').textContent=active?`監聽時每 5 分鐘探索（失敗時延長，最長 60 分鐘）；新聊天室會自動開放 AI 讀取並封存，不開放傳送；要傳送請到設定精靈逐一允許。關閉後保留已加入的聊天室。${mismatch?' 監控中的聊天室與本機 AI 授權範圍不一致，請用設定精靈確認並更新範圍。':''}`:'先完成設定精靈並啟用本機 AI，即可自動加入新聊天室。';
+  $('#account-setup').hidden=active&&!mismatch&&!readOnly;
 }
 async function saveAutoMonitorSetting(id,enabled){
   if(savingAutoMonitor.has(id))return;
@@ -243,17 +244,19 @@ function flushDiscoveredChats(){
   // send intent, even while typing. Keep pending updates until requests finish.
   const filter=$('#chat-filter');
   for(const option of filter?.options??[])option.textContent=filterLabel(option.value);
-  renderChatList();chatListRefreshPending=false;
+  renderChatList();renderChatMonitoring();chatListRefreshPending=false;
 }
 // Manual and wizard discovery take the same path as automatic discovery: the
 // sidebar changes, while the open reader, its draft and send intent stay put.
 function showDiscoveredChats(id,next){if(id!==selectedAccount)return;chats=next;chatListRefreshPending=true;flushDiscoveredChats();}
 function filterLabel(kind){return `${kind==='all'?'全部':nice(kind)} (${chats.filter(c=>kind==='all'||c.kind===kind).length})`;}
 function aiFilterLabel(value){return `${value==='all'?'所有聊天室':value==='monitored'?'AI 監控':'非 AI 監控'} (${chats.filter(c=>value==='all'||!!c.enabled===(value==='monitored')).length})`;}
+// The local AI may read this chat but not send to it, as after automatic adding.
+function chatReadOnly(id){const setup=state?.accounts.find(a=>a.id===selectedAccount)?.localSetup;return !!setup?.grantActive&&setup.chatIds.includes(id)&&!setup.sendChatIds.includes(id);}
 function renderChatMonitoring(){
   const chat=chats.find(c=>c.id===selectedChat),toggle=$('#toggle-chat-monitor'),status=$('#chat-monitor-status');
   if(!chat||!toggle||!status)return;
-  status.textContent=chat.enabled?'AI監控中':'AI未監控';status.classList.toggle('on',!!chat.enabled);
+  status.textContent=chat.enabled?`AI監控中${chatReadOnly(chat.id)?'（僅讀取）':''}`:'AI未監控';status.classList.toggle('on',!!chat.enabled);
   toggle.setAttribute('aria-checked',String(!!chat.enabled));toggle.title=chat.enabled?'停用 AI 監控':'啟用 AI 監控';
   toggle.disabled=savingChatMonitoring.has(`${selectedAccount}\n${chat.id}`);
 }
@@ -263,7 +266,7 @@ async function saveChatMonitoring(accountId,chatId,enabled){
   if(accountId===selectedAccount){renderChatList();renderChatMonitoring();}
   try{
     const result=await toggleChatAccess({accountId,chatId,enabled,fetcher:sessionFetch,onState:saved=>{
-      if(accountId===selectedAccount){const chat=chats.find(c=>c.id===chatId);if(chat)chat.enabled=saved.chat.enabled?1:0;renderChatList();renderChatMonitoring();}
+      if(accountId===selectedAccount){const chat=chats.find(c=>c.id===chatId);if(chat)chat.enabled=saved.chat.enabled?1:0;const setup=state.accounts.find(a=>a.id===accountId)?.localSetup;if(setup&&saved.managed)Object.assign(setup,{chatIds:saved.chatIds,sendChatIds:saved.sendChatIds});renderChatList();renderChatMonitoring();}
     }});
     if(result.saved)toast('監控與本機 AI 授權已儲存；LINE 接收狀態請另看監控健康度。');
   }catch(error){
@@ -285,7 +288,7 @@ function renderChatList(){
   // The default view lists monitored rooms only; say where the others are.
   const hint=chatAiFilter==='monitored'&&chats.some(c=>!c.enabled)?' · 切換到「非 AI 監控」以新增聊天室':chats.length&&!chats.some(c=>c.enabled)?' · 點選「未監控」以啟用 AI 監控':'';
   $('#chat-search-count').textContent=`${visibleChats.length===chats.length?'':`${visibleChats.length} / `}${chats.length} 個聊天室${hint}`;
-  target.innerHTML=visibleChats.length?visibleChats.map(c=>`<div class="chat-item ${selectedChat===c.id?'selected':''}" data-chat="${escape(c.id)}" role="button" tabindex="0">${avatar(chatName(c),c.id,'sm')}<div class="chat-item-main"><strong>${escape(chatName(c))}</strong><small>${escape(c.kind==='openchat'?'OpenChat · 實驗性':nice(c.kind))}</small></div><label class="ai-toggle" title="${c.enabled?'停用 AI 監控':'啟用 AI 監控'}"><input type="checkbox" data-designate="${escape(c.id)}" aria-label="AI 監控：${escape(chatName(c))}" ${c.enabled?'checked':''} ${savingChatMonitoring.has(`${a.id}\n${c.id}`)?'disabled':''}><span>${c.enabled?'AI':'未監控'}</span></label></div>`).join(''):chats.length?'<div class="list-empty">沒有符合的聊天室<button class="link-btn" id="clear-chat-search">清除篩選</button></div>':`<div class="list-empty">尚無聊天室<button class="btn sm" data-act="discover" ${a.status!=='connected'?'disabled':''}>探索聊天室</button></div>`;
+  target.innerHTML=visibleChats.length?visibleChats.map(c=>{const readOnly=c.enabled&&chatReadOnly(c.id);return `<div class="chat-item ${selectedChat===c.id?'selected':''}" data-chat="${escape(c.id)}" role="button" tabindex="0">${avatar(chatName(c),c.id,'sm')}<div class="chat-item-main"><strong>${escape(chatName(c))}</strong><small>${escape(c.kind==='openchat'?'OpenChat · 實驗性':nice(c.kind))}</small></div><label class="ai-toggle" title="${c.enabled?`停用 AI 監控${readOnly?'（目前僅可讀取，可到設定精靈允許傳送）':''}`:'啟用 AI 監控'}"><input type="checkbox" data-designate="${escape(c.id)}" aria-label="AI 監控${readOnly?'（僅讀取）':''}：${escape(chatName(c))}" ${c.enabled?'checked':''} ${savingChatMonitoring.has(`${a.id}\n${c.id}`)?'disabled':''}><span>${c.enabled?readOnly?'AI 僅讀取':'AI':'未監控'}</span></label></div>`;}).join(''):chats.length?'<div class="list-empty">沒有符合的聊天室<button class="link-btn" id="clear-chat-search">清除篩選</button></div>':`<div class="list-empty">尚無聊天室<button class="btn sm" data-act="discover" ${a.status!=='connected'?'disabled':''}>探索聊天室</button></div>`;
   $('#clear-chat-search')?.addEventListener('click',()=>{chatSearch='';chatFilter='all';chatAiFilter='all';$('#chat-search').value='';$('#chat-filter').value='all';$('#chat-ai-filter').value='all';renderChatList();$('#chat-search').focus();});
   target.querySelectorAll('[data-chat]').forEach(el=>{const select=()=>action(async()=>{if(reading||sending)return;selectedChat=el.dataset.chat;sendAttempt=null;renderChatList();$('#reader').innerHTML=readerLoading();await readMessages();});el.addEventListener('click',event=>{if(!event.target.closest('label'))select();});el.addEventListener('keydown',event=>{if(event.target===el&&(event.key==='Enter'||event.key===' ')){event.preventDefault();select();}});});
   target.querySelectorAll('[data-designate]').forEach(el=>el.addEventListener('change',()=>action(()=>saveChatMonitoring(a.id,el.dataset.designate,el.checked))));

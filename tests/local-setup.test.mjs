@@ -71,7 +71,9 @@ test('only an opted-in setup monitors newly discovered rooms and expands its own
     const incoming={id:'auto-incoming',senderId:'person',text:'synthetic future-room message'};
     assert.ok(f.hub.capture(f.id,'new-room',incoming));assert.equal(f.hub.events(a,f.id).events.length,1);assert.equal(f.hub.search(a,{query:'future-room'}).results.length,1);
     assert.equal((await f.hub.read(a,f.id,'new-room')).messages[0].id,incoming.id);
-    assert.equal((await f.hub.send(a,f.id,'new-room','synthetic reply','auto-send-001')).delivery,'sandbox_only');
+    await assert.rejects(f.hub.send(a,f.id,'new-room','synthetic reply','auto-send-001'),{code:'scope_denied'});
+    assert.equal((await f.hub.send(a,f.id,'demo-group','synthetic reply','auto-send-002')).delivery,'sandbox_only');
+    assert.deepEqual(status.sendChatIds,['demo-group'],'An automatically added chat is for reading only');
     await assert.rejects(f.hub.read(fixedActor,f.id,'new-room'),{code:'scope_denied'});
     f.hub.designate(f.id,'new-room',false);await f.hub.discover(f.id);
     assert.equal(f.store.chat(f.id,'new-room').enabled,0,'Rediscovery preserves a later manual exclusion');
@@ -294,4 +296,23 @@ test('a newer manual stop stays stopped after setup start fails or is cancelled'
     await assert.rejects(enabling);await stopping;await cancelling;
     assert.equal(f.store.setting(`monitor:${f.id}`),false);assert.equal(activeToken(f).revoked,1);assert.equal(starts,1,'Rollback must not restart the receiver');assert.equal(stops,1,'Newer stop runs after the delayed start');assert.equal(f.credentials.items.size,0);
   }
+});
+
+test('disabling and enabling again keeps automatically added chats read-only unless the confirmation lists them',async t=>{
+  const f=await fixture(t),driver=f.hub.driver(f.id);await f.setup.enable(f.id,{...confirm(),autoMonitorNewChats:true});
+  driver.rooms.push({id:'new-room',name:'New room',kind:'group'});await f.hub.discover(f.id);
+  // An enabled setup never changes its sending scope through a repeated enable.
+  const both=confirm(['demo-group','new-room']);
+  assert.deepEqual((await f.setup.enable(f.id,{...both,autoMonitorNewChats:true})).sendChatIds,['demo-group']);
+  await assert.rejects(f.setup.enable(f.id,{...both,sendChatIds:['demo-group','new-room'],autoMonitorNewChats:true}),{code:'setup_scope_conflict'});
+  assert.deepEqual((await f.setup.revoke(f.id)).sendChatIds,['demo-group']);
+  // A dashboard tab that predates sendChatIds omits it.
+  assert.deepEqual((await f.setup.enable(f.id,both)).sendChatIds,['demo-group']);
+  await assert.rejects(f.hub.send(await actor(f),f.id,'new-room','blocked','re-enable-001'),{code:'scope_denied'});
+  await f.setup.revoke(f.id);const none=await f.setup.enable(f.id,confirm(['new-room']));
+  assert.deepEqual(none.sendChatIds,[]);assert.equal(none.permissions.send,false);assert.deepEqual(activeToken(f).grants[0].sendChatIds,[]);
+  await f.setup.revoke(f.id);
+  for(const [sendChatIds,code] of [[['demo-openchat'],'send_scope_outside_chats'],[['new-room','new-room'],'duplicate_chat']])assert.throws(()=>f.setup.enable(f.id,{...both,sendChatIds}),{code});
+  assert.deepEqual((await f.setup.enable(f.id,{...both,sendChatIds:['demo-group','new-room']})).sendChatIds,['demo-group','new-room']);
+  assert.equal((await f.hub.send(await actor(f),f.id,'new-room','allowed','re-enable-002')).delivery,'sandbox_only');
 });

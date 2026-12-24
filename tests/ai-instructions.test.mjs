@@ -29,6 +29,8 @@ test('zh-TW local instructions preserve platform quoting, scope, protected crede
 test('local instructions explain explicitly confirmed automatic room scope without relaxing send consent',()=>{
   const automatic=localCliInstructions({...account,localSetup:{...account.localSetup,autoMonitorNewChats:true}});
   assert.ok(automatic.includes('已確認自動監控之後新發現的一對一、群組與 OpenChat'));
+  assert.ok(automatic.includes('只加入讀取授權'));assert.ok(!automatic.includes('讀取 + 傳送'));
+  for(const text of [automatic,localCliInstructions(account)])assert.ok(text.includes('permissions.sendChatIds'),'Sending scope comes from the live accounts response');
   assert.ok(automatic.includes('請使用 chats 查詢最新授權範圍'));assertPolicies(automatic);
   assert.ok(!localCliInstructions(account).includes('已確認自動監控'));
 });

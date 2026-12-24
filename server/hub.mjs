@@ -24,7 +24,7 @@ const tokenInput=z.object({name:z.string().trim().min(1).max(80),days:z.number()
 const tokenScopeInput=z.object({grants:z.array(z.object(grantFields).strict()).min(1).max(30),currentGrants:z.array(z.object({accountId:z.string(),read:z.boolean(),send:z.boolean(),chatIds:z.array(z.string()).max(1000).optional(),sendChatIds:z.array(z.string()).max(1000).optional(),localOnly:z.boolean().optional()}).strict()).max(30),sendFollowsRead:z.array(z.string()).max(30).optional(),confirmed:z.literal(true)}).strict();
 // Order-insensitive identity of a grant list; an omitted chatIds or sendChatIds differs from any list.
 const grantKey=grants=>JSON.stringify(grants.map(g=>[g.accountId,g.read,g.send,g.chatIds?[...g.chatIds].sort():null,g.sendChatIds?[...g.sendChatIds].sort():null,g.localOnly===true]).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0));
-function checkSendScope(g){
+export function checkSendScope(g){
   if(!g.sendChatIds)return;
   if(!g.send)fail(400,'send_scope_without_send','Turn on send before choosing sendChatIds.');
   if(new Set(g.sendChatIds).size!==g.sendChatIds.length)fail(400,'duplicate_chat','Choose each chat once.');
@@ -332,7 +332,8 @@ export class Hub {
           // Expand only the managed grant that explicitly opted into future rooms.
           // Existing unchecked rooms and other clients' fixed scopes stay excluded.
           const chatIds=[...new Set([...setup.record.chatIds,...added])];
-          this.store.setTokenGrants(setup.token.id,setup.token.grants.map(g=>g.accountId===id?{...g,chatIds}:g));
+          // New rooms are for reading only: fix an omitted sending scope first, since it would follow the expansion.
+          this.store.setTokenGrants(setup.token.id,setup.token.grants.map(g=>g.accountId===id?{...g,chatIds,...(g.send?{sendChatIds:g.sendChatIds??g.chatIds??setup.record.chatIds}:{})}:g));
           this.store.setSetting(`localSetup:${id}`,{...setup.record,chatIds});
         }
         this.store.setSetting(`discovery:${id}`,discovery);

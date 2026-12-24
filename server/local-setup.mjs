@@ -1,10 +1,10 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {CredentialStore} from '../client/credentials.mjs';
-import {digest} from './hub.mjs';
+import {checkSendScope,digest} from './hub.mjs';
 import {fail} from './errors.mjs';
 
-const input=z.object({chatIds:z.array(z.string().min(1).max(150)).min(1).max(1000),read:z.literal(true),send:z.literal(true),confirmed:z.literal(true),autoMonitorNewChats:z.boolean().default(false)}).strict();
+const input=z.object({chatIds:z.array(z.string().min(1).max(150)).min(1).max(1000),sendChatIds:z.array(z.string().min(1).max(150)).max(1000).optional(),read:z.literal(true),send:z.literal(true),confirmed:z.literal(true),autoMonitorNewChats:z.boolean().default(false)}).strict();
 const key=id=>`localSetup:${id}`;
 const selection=chats=>JSON.stringify(chats.map(c=>[c.id,c.kind,!!c.enabled]).sort((a,b)=>a[0].localeCompare(b[0])));
 const same=(a,b)=>JSON.stringify([...a].sort())===JSON.stringify([...b].sort());
@@ -26,6 +26,13 @@ export class LocalSetup {
   get url(){return `http://127.0.0.1:${this.gatewayPort}`;}
   record(id){return this.hub.store.setting(key(id),null);}
   save(id,record){this.hub.store.setSetting(key(id),record);}
+  // The chats the managed grant can send to; revocation keeps them for the next enrollment.
+  sends(id,record=this.record(id)){
+    const grant=record&&this.hub.store.token(record.tokenId)?.grants.find(g=>g.accountId===id);
+    return grant?.send?record.chatIds.filter(chatId=>this.hub.chatAllowed({grants:[grant]},id,chatId,'send')):[];
+  }
+  // Without an explicit list, chats already in the profile keep their sending permission and added ones may send.
+  nextSends(id,chatIds,record=this.record(id)){const sends=this.sends(id,record);return chatIds.filter(chatId=>!record?.chatIds.includes(chatId)||sends.includes(chatId));}
   discover(){
     // Public setup metadata only: never enumerate or unlock credential stores.
     return this.hub.store.accounts().flatMap(account=>{
@@ -61,19 +68,20 @@ export class LocalSetup {
     const current=this.record(id);if(current?.tokenId===record.tokenId)record=current;
     token=this.hub.store.token(record.tokenId);
     const monitor=account?this.hub.view(account,record.chatIds).monitor:null;
-    const allSelected=same(this.hub.store.chats(id).filter(c=>c.enabled).map(c=>c.id),record.chatIds);
+    const sendChatIds=this.sends(id,record),allSelected=same(this.hub.store.chats(id).filter(c=>c.enabled).map(c=>c.id),record.chatIds);
     const grantActive=record.phase==='enabled'&&current?.phase==='enabled'&&current.tokenId===record.tokenId&&!!token&&!token.revoked&&Date.parse(token.expires_at)>Date.now();
     const endpointMatches=record.url===this.url;
     const ready=grantActive&&credentialStatus==='protected'&&endpointMatches&&this.hub.store.setting('aiEnabled',true)&&allSelected&&monitor?.health==='healthy';
-    return {phase:record.phase,ready,grantActive,profile:record.profile,url:record.url,permissions:{read:true,send:true},chatIds:record.chatIds,autoMonitorNewChats:record.autoMonitorNewChats===true,
+    return {phase:record.phase,ready,grantActive,profile:record.profile,url:record.url,permissions:{read:true,send:sendChatIds.length>0},chatIds:record.chatIds,sendChatIds,autoMonitorNewChats:record.autoMonitorNewChats===true,
       expiresAt:token?.expires_at??null,protection:this.credentials.protection,credentialStatus,monitor,selectionChanged:!allSelected,
       health:ready?'ready':!grantActive?'disabled':credentialStatus!=='protected'?credentialStatus:!endpointMatches?'endpoint_changed':!allSelected?'selection_changed':!this.hub.store.setting('aiEnabled',true)?'paused':account?.kind==='demo'?'sandbox':monitor?.health??'disconnected'};
   }
   enable(id,value){
     const data=input.parse(value),pending=this.busy.get(id);
-    if(pending){if(pending.chatIds&&same(pending.chatIds,data.chatIds)&&pending.autoMonitorNewChats===data.autoMonitorNewChats)return pending.promise;fail(409,'setup_busy','Setup is in progress. Wait before changing the selection.');}
+    if(data.sendChatIds)checkSendScope(data);else data.sendChatIds=this.nextSends(id,data.chatIds);
+    if(pending){if(pending.chatIds&&same(pending.chatIds,data.chatIds)&&same(pending.sendChatIds,data.sendChatIds)&&pending.autoMonitorNewChats===data.autoMonitorNewChats)return pending.promise;fail(409,'setup_busy','Setup is in progress. Wait before changing the selection.');}
     const promise=this.enroll(id,data,this.generations.get(id)??0).finally(()=>{if(this.busy.get(id)?.promise===promise)this.busy.delete(id);});
-    this.busy.set(id,{chatIds:data.chatIds,autoMonitorNewChats:data.autoMonitorNewChats,promise});return promise;
+    this.busy.set(id,{chatIds:data.chatIds,sendChatIds:data.sendChatIds,autoMonitorNewChats:data.autoMonitorNewChats,promise});return promise;
   }
   checkAttempt(id,generation){if((this.generations.get(id)??0)!==generation)fail(409,'setup_cancelled','Setup was cancelled. Its grant is revoked.');}
   updateSettings(id,value){
@@ -96,7 +104,7 @@ export class LocalSetup {
     this.validate(id,data);
     let existing=this.record(id);
     if(existing?.phase==='enabled'){
-      if(!same(existing.chatIds,data.chatIds)||(existing.autoMonitorNewChats===true)!==data.autoMonitorNewChats)fail(409,'setup_scope_conflict','Disable the current setup before confirming a different chat scope or automatic monitoring policy.');
+      if(!same(existing.chatIds,data.chatIds)||!same(this.sends(id),data.sendChatIds)||(existing.autoMonitorNewChats===true)!==data.autoMonitorNewChats)fail(409,'setup_scope_conflict','Disable the current setup before confirming a different chat scope or automatic monitoring policy.');
       const state=await this.status(id);
       this.checkAttempt(id,generation);
       if(!state.grantActive||state.credentialStatus!=='protected'||existing.url!==this.url)fail(409,'setup_needs_reset','Disable this setup, then explicitly enable it again. Existing profiles will not be overwritten.');
@@ -112,6 +120,7 @@ export class LocalSetup {
     let minted,record;
     this.hub.store.transaction(()=>{
       minted=this.hub.createToken({name:`Local AI · ${this.hub.record(id).label}`.slice(0,80),days:90,grants:[{accountId:id,read:true,send:true,chatIds:data.chatIds,localOnly:true}]});
+      if(data.sendChatIds.length<data.chatIds.length)this.hub.store.setTokenGrants(minted.id,minted.grants.map(g=>({...g,sendChatIds:data.sendChatIds})));
       this.hub.store.revoke(minted.id);
       record={phase:'enrolling',profile,url:this.url,tokenId:minted.id,revocationRevision:this.hub.store.setting(`tokenRevocation:${minted.id}`,0),chatIds:data.chatIds,autoMonitorNewChats:data.autoMonitorNewChats,previousChats:before.filter(c=>c.enabled).map(c=>c.id),previousMonitor:this.hub.store.setting(`monitor:${id}`,false),previousMonitorRevision:this.hub.store.setting(`monitorRevision:${id}`,0)};
       this.save(id,record);

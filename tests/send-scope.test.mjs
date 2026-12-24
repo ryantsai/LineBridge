@@ -113,12 +113,16 @@ test('a large sending scope stays editable through the dashboard API',async t=>{
   assert.equal((await fetch(`${base}/admin/accounts`,{method:'POST',headers,body:JSON.stringify({label:'x'.repeat(40000)})})).status,413);
 });
 
-test('automatic chat adding keeps a sendChatIds it does not manage',async t=>{
+test('automatic chat adding never adds a chat to the sending scope',async t=>{
   const f=await fixture(t),token=f.create({chatIds:[G],sendChatIds:[G]});
   f.store.setSetting(`monitor:${f.id}`,true);f.store.setSetting(`localSetup:${f.id}`,{phase:'enabled',autoMonitorNewChats:true,tokenId:token.id,chatIds:[G]});
-  f.store.setTokenGrants(token.id,[f.grant({chatIds:[G],sendChatIds:[]})]);
-  f.store.db.prepare('DELETE FROM chats WHERE account_id=? AND id=?').run(f.id,O);f.hub.setLocalAccess(f.id,{read:false,send:false});
-  await f.hub.discover(f.id);assert.deepEqual(f.store.token(token.id).grants,[f.grant({chatIds:[G,O],sendChatIds:[]})]);
+  f.hub.setLocalAccess(f.id,{read:false,send:false});
+  // Without a stored list, the chats before the expansion keep sending; send:false gains no list.
+  for(const [before,after] of [[{sendChatIds:[]},{sendChatIds:[]}],[{},{sendChatIds:[G]}],[{send:false},{send:false}]]){
+    f.store.setTokenGrants(token.id,[f.grant({chatIds:[G],...before})]);f.store.setSetting(`localSetup:${f.id}`,{phase:'enabled',autoMonitorNewChats:true,tokenId:token.id,chatIds:[G]});
+    f.store.db.prepare('DELETE FROM chats WHERE account_id=? AND id=?').run(f.id,O);
+    await f.hub.discover(f.id);assert.deepEqual(f.store.token(token.id).grants,[f.grant({chatIds:[G,O],...after})]);
+  }
 });
 
 test('MCP sends follow sendChatIds and the account list exposes it',async t=>{

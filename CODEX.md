@@ -80,6 +80,8 @@ it. Installation grants persistent host access to the selected profile's existin
 gateway permissions, within the selected tool mode. The gateway continues to
 enforce current account/chat scope, expiry, revocation, pause and monitoring gates.
 Future changes to that profile's grants can change the reachable accounts/chats.
+Chats that a wizard-managed profile gains through automatic monitoring are
+readable only; sending to one needs the user's approval in the setup wizard.
 
 Run the same options with `install --consent PREVIEW_DIGEST`. The digest binds
 the operation, target, options, existing file and proposed result. Changing any

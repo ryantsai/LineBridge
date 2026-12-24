@@ -1,10 +1,12 @@
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
+import {checkSendScope} from './hub.mjs';
 import {fail} from './errors.mjs';
 
 const input=z.object({enabled:z.boolean(),confirmed:z.literal(true),snapshot:z.string().length(64)}).strict();
 const chatIdList=z.array(z.string().min(1).max(150)).max(1000);
-const scopeInput=z.object({chatIds:chatIdList.min(1),currentChatIds:chatIdList,autoMonitorNewChats:z.boolean(),confirmed:z.literal(true)}).strict();
+// Omitting both send lists keeps each current chat's sending permission; only an explicit pair can change it.
+const scopeInput=z.object({chatIds:chatIdList.min(1),currentChatIds:chatIdList,sendChatIds:chatIdList.optional(),currentSendChatIds:chatIdList.optional(),autoMonitorNewChats:z.boolean(),confirmed:z.literal(true)}).strict().refine(v=>!v.sendChatIds===!v.currentSendChatIds,'Send sendChatIds and currentSendChatIds together.');
 const equal=(a,b)=>JSON.stringify([...a].sort())===JSON.stringify([...b].sort());
 const active=token=>token&&!token.revoked&&Date.parse(token.expires_at)>Date.now();
 const setupRequired=()=>fail(409,'managed_setup_required','Open the setup wizard and explicitly enable or repair Local AI setup before adding a chat. This change creates no credential.');
@@ -30,8 +32,9 @@ export class ChatAccess {
     const s=this.state(id,chatId),managed=!!(s.ownedShape&&active(s.token));
     const gatewayEnabled=this.store.setting('aiEnabled',true),selectedChatIds=this.store.chats(id).filter(c=>c.enabled).map(c=>c.id);
     const effectiveChatIds=managed&&gatewayEnabled?s.record.chatIds.filter(value=>selectedChatIds.includes(value)):[];
+    const sendChatIds=this.setup.sends(id,s.record);
     return {snapshot:s.snapshot,chat:{id:chatId,name:s.chat.name,kind:s.chat.kind,enabled:!!s.chat.enabled},profile:s.record?.profile??null,managed,
-      permissions:{read:effectiveChatIds.includes(chatId),send:effectiveChatIds.includes(chatId)},chatIds:s.record?.chatIds??[],selectedChatIds,effectiveChatIds,gatewayEnabled,
+      permissions:{read:effectiveChatIds.includes(chatId),send:effectiveChatIds.includes(chatId)&&sendChatIds.includes(chatId)},chatIds:s.record?.chatIds??[],sendChatIds,selectedChatIds,effectiveChatIds,gatewayEnabled,
       setupRequired:!managed,authorization:'saved',reception:'check_monitor_health_separately'};
   }
   ready(id,signal){
@@ -68,9 +71,9 @@ export class ChatAccess {
       const s=this.check(id,chatId,data,signal);
       this.store.designate(id,chatId,data.enabled);
       if(s.ownedShape){
-        const chatIds=s.record.chatIds.filter(value=>value!==chatId);if(data.enabled)chatIds.push(chatId);
-        // An empty list means no chats; omitting chatIds would grant all chats.
-        this.store.setTokenGrants(s.token.id,[{...s.token.grants[0],chatIds}]);
+        const edit=list=>[...list.filter(value=>value!==chatId),...(data.enabled?[chatId]:[])],chatIds=edit(s.record.chatIds),[grant]=s.token.grants;
+        // An empty list means no chats; omitting chatIds would grant all chats, and omitting a stored sendChatIds every readable one.
+        this.store.setTokenGrants(s.token.id,[{...grant,chatIds,...(grant.sendChatIds?{sendChatIds:edit(grant.sendChatIds)}:{})}]);
         this.setup.save(id,{...s.record,chatIds});
       }
       this.store.audit('local-admin','chat.access',id,chatId,data.enabled?'monitor+local-read+send':'disabled');
@@ -84,17 +87,21 @@ export class ChatAccess {
     const record=this.setup.record(id),token=record&&this.store.token(record.tokenId);
     if(!this.owned(id,record,token)||!active(token))setupRequired();
     if(!equal(record.chatIds,data.currentChatIds))changed();
+    const current=this.setup.sends(id,record),sendChatIds=data.sendChatIds??this.setup.nextSends(id,data.chatIds,record);
+    if(data.currentSendChatIds&&!equal(current,data.currentSendChatIds))changed();
     const chats=new Map(this.store.chats(id).map(c=>[c.id,c])),added=data.chatIds.filter(chatId=>!record.chatIds.includes(chatId));
     const enabling=data.chatIds.filter(chatId=>{const chat=chats.get(chatId);if(!chat)fail(409,'selection_changed','The chat selection changed. Review it again.');return !chat.enabled;});
-    if(added.length||enabling.length)this.setup.usable();
+    const allowed=sendChatIds.filter(chatId=>record.chatIds.includes(chatId)&&!current.includes(chatId)),widens=added.length>0||enabling.length>0||allowed.length>0;
+    if(widens)this.setup.usable();
     for(const chatId of enabling)this.conflicts(id,chatId,token.id);
-    return {record,token,widens:added.length>0||enabling.length>0,fingerprint:this.fingerprint(id,record,token)};
+    return {record,token,sendChatIds,allowed,widens,fingerprint:this.fingerprint(id,record,token)};
   }
   // Replace the confirmed chat scope of an active managed profile in place. The
   // protected profile and bearer stay the same, so local AI clients keep working.
   async applyScope(id,value,{signal}={}){
     const data=scopeInput.parse(value);
     if(new Set(data.chatIds).size!==data.chatIds.length)fail(400,'duplicate_chat','Choose each chat once.');
+    checkSendScope({...data,send:true});
     const before=this.scope(id,data,signal);
     if(before.widens)await this.prove(before.record);
     this.store.transaction(()=>{
@@ -102,8 +109,9 @@ export class ChatAccess {
       if(s.fingerprint!==before.fingerprint)changed();
       // Monitoring selection is the shared gate: it matches the confirmed scope.
       for(const chat of this.store.chats(id))if(!!chat.enabled!==data.chatIds.includes(chat.id))this.store.designate(id,chat.id,data.chatIds.includes(chat.id));
-      this.store.setTokenGrants(s.token.id,[{...s.token.grants[0],chatIds:data.chatIds}]);
+      this.store.setTokenGrants(s.token.id,[{...s.token.grants[0],chatIds:data.chatIds,...(data.sendChatIds||s.token.grants[0].sendChatIds?{sendChatIds:s.sendChatIds}:{})}]);
       this.setup.save(id,{...s.record,chatIds:data.chatIds,autoMonitorNewChats:data.autoMonitorNewChats});
+      for(const chatId of s.allowed)this.store.audit('local-admin','chat.access',id,chatId,'local-send');
       this.store.audit('local-admin','local-setup.scope',id,null,'ok');
     });
     this.refreshReceiver(id);this.hub.scheduleDiscovery(id,true);

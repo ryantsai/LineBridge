@@ -160,6 +160,47 @@ test('scope updates fail closed on stale, unknown, conflicting, paused, locked o
   const missing=await fixture(t,{enroll:false});await assert.rejects(scope(missing,['demo-group'],{currentChatIds:[]}),{code:'managed_setup_required'});
 });
 
+// As after automatic adding: demo-openchat is readable but not sendable.
+async function readOnlyFixture(t){
+  const f=await fixture(t);await scope(f,['demo-group','demo-openchat']);const {tokenId}=f.setup.record(f.id),grant=()=>f.store.token(tokenId).grants[0];
+  f.store.setTokenGrants(tokenId,[{...grant(),sendChatIds:['demo-group']}]);return {...f,grant,tokenId};
+}
+test('previews and chat toggles keep the sending scope of every other chat',async t=>{
+  const f=await readOnlyFixture(t),lists=()=>[f.grant().chatIds,f.grant().sendChatIds];
+  assert.deepEqual(f.preview().permissions,{read:true,send:false});assert.deepEqual(f.preview('demo-group').permissions,{read:true,send:true});assert.deepEqual(f.preview().sendChatIds,['demo-group']);
+  // Removing the last sendable chat leaves an empty list, never an omitted one.
+  await f.apply(false,'demo-group');assert.deepEqual(lists(),[['demo-openchat'],[]]);assert.equal(f.preview().permissions.send,false);
+  // A chat the user adds explicitly gets the read and send access the confirmation names.
+  assert.equal((await f.apply(true,'demo-group')).permissions.send,true);assert.deepEqual(lists(),[['demo-openchat','demo-group'],['demo-group']]);
+  await f.apply(false);assert.deepEqual(lists(),[['demo-group'],['demo-group']]);
+  assert.deepEqual((await f.apply(true)).permissions,{read:true,send:true});assert.deepEqual(lists(),[['demo-group','demo-openchat'],['demo-group','demo-openchat']]);
+});
+
+test('a managed scope update widens sending only when it says so, with proof, current state and an audit entry',async t=>{
+  const f=await readOnlyFixture(t),both=['demo-group','demo-openchat'],allow={sendChatIds:both,currentSendChatIds:['demo-group']},unchanged=()=>assert.deepEqual(f.grant().sendChatIds,['demo-group']);
+  // An old dashboard tab omits both lists: kept chats keep their permission.
+  assert.deepEqual((await scope(f,both)).sendChatIds,['demo-group']);unchanged();
+  assert.deepEqual((await scope(f,['demo-openchat'])).sendChatIds,[]);assert.deepEqual(f.grant().sendChatIds,[]);
+  assert.deepEqual((await scope(f,both)).sendChatIds,['demo-group']);unchanged();
+  await assert.rejects(scope(f,both,{sendChatIds:both}),{name:'ZodError'});
+  await assert.rejects(scope(f,both,{...allow,currentSendChatIds:both}),{code:'chat_access_changed'});
+  await assert.rejects(scope(f,['demo-group'],allow),{code:'send_scope_outside_chats'});
+  await assert.rejects(scope(f,both,{...allow,sendChatIds:['demo-group','demo-group']}),{code:'duplicate_chat'});
+  f.store.setSetting('aiEnabled',false);await assert.rejects(scope(f,both,allow),{code:'gateway_paused'});f.store.setSetting('aiEnabled',true);unchanged();
+  const get=f.credentials.get;f.credentials.get=async()=>{throw Error('locked');};
+  await assert.rejects(scope(f,both,allow),{code:'managed_profile_unavailable'});f.credentials.get=get;unchanged();
+  // A sending change while the credential is read is a concurrent change.
+  const gate=deferred(),credential=await get(f.setup.record(f.id).profile);f.credentials.get=()=>gate.promise;f.access.ownershipTimeoutMs=1000;
+  const pending=scope(f,both,allow);f.store.setTokenGrants(f.tokenId,[{...f.grant(),sendChatIds:[]}]);gate.resolve(credential);
+  await assert.rejects(pending,{code:'chat_access_changed'});f.credentials.get=get;f.store.setTokenGrants(f.tokenId,[{...f.grant(),sendChatIds:['demo-group']}]);
+  const sends=()=>f.store.audits().filter(a=>a.action==='chat.access'&&a.outcome==='local-send').map(a=>a.chat_id);assert.deepEqual(sends(),[]);
+  assert.deepEqual((await scope(f,both,allow)).sendChatIds,both);assert.deepEqual(sends(),['demo-openchat']);
+  assert.equal(f.preview().permissions.send,true);
+  // Later automatic additions still start read-only, and narrowing sending needs no credential.
+  f.credentials.get=async()=>{throw Error('locked');};
+  assert.deepEqual((await scope(f,both,{sendChatIds:[],currentSendChatIds:both})).sendChatIds,[]);assert.deepEqual(f.grant().sendChatIds,[]);
+});
+
 test('HTTP scope update requires dashboard session, origin, explicit confirmation and the current scope',async t=>{
   const portProbe=createServer();await new Promise(r=>portProbe.listen(0,'127.0.0.1',r));const port=portProbe.address().port;await new Promise(r=>portProbe.close(r));
   const f=await fixture(t),apps=createApps({hub:f.hub,localSetup:f.setup,tunnels:{config:()=>({provider:'local'})},root:resolve('.'),adminPort:port}),server=apps.admin.listen(port,'127.0.0.1');await new Promise(r=>server.once('listening',r));t.after(()=>{server.closeAllConnections();server.close();});
@@ -172,12 +213,15 @@ test('HTTP scope update requires dashboard session, origin, explicit confirmatio
   const response=await fetch(route,{method:'PUT',headers,body});assert.equal(response.status,200);
   assert.deepEqual((await response.json()).chatIds,['demo-group','demo-openchat']);
   assert.equal((await fetch(route,{method:'PUT',headers,body})).status,409,'A stale scope is never overwritten');
+  // Four full 1000-chat lists fit the route's body limit; validation, not size, refuses these unknown chats.
+  const ids=Array.from({length:1000},(_,i)=>`c${String(i).padStart(32,'0')}`),large=await fetch(route,{method:'PUT',headers,body:JSON.stringify({chatIds:ids,currentChatIds:ids,sendChatIds:ids,currentSendChatIds:ids,autoMonitorNewChats:false,confirmed:true})});
+  assert.equal(large.status,409);
 });
 
 test('browser confirms exact scope, cancels without PATCH, and reconciles lost response without retry',async()=>{
-  const preview={snapshot:'x'.repeat(64),chat:{id:'chat',name:'Synthetic chat',kind:'group',enabled:false},profile:'synthetic-profile',chatIds:['existing'],selectedChatIds:['existing'],managed:true,gatewayEnabled:true,setupRequired:false};
+  const preview={snapshot:'x'.repeat(64),chat:{id:'chat',name:'Synthetic chat',kind:'group',enabled:false},profile:'synthetic-profile',chatIds:['existing','quiet'],sendChatIds:['existing'],selectedChatIds:['existing','quiet'],managed:true,gatewayEnabled:true,setupRequired:false};
   let calls=[],message;const fetcher=async(url,options)=>{calls.push(options);return {ok:true,json:async()=>preview};};
-  assert.equal((await toggleChatAccess({accountId:'a',chatId:'chat',enabled:true,fetcher,confirm:text=>{message=text;return false;}})).cancelled,true);assert.equal(calls.length,1);assert.match(message,/synthetic-profile/);assert.match(message,/existing\nchat/);assert.match(message,/讀取／傳送/);
+  assert.equal((await toggleChatAccess({accountId:'a',chatId:'chat',enabled:true,fetcher,confirm:text=>{message=text;return false;}})).cancelled,true);assert.equal(calls.length,1);assert.match(message,/synthetic-profile/);assert.match(message,/可讀取的聊天室（3）：\nexisting\nquiet\nchat/);assert.match(message,/可傳送的聊天室（2）：\nexisting\nchat\n/);assert.match(message,/讀取／傳送/);
   calls=[];let reads=0;const states=[];
   await assert.rejects(toggleChatAccess({accountId:'a',chatId:'chat',enabled:true,confirm:()=>true,onState:s=>states.push(s),fetcher:async(url,options)=>{calls.push(options);if(options.method==='PATCH')throw Error('lost response');reads++;return {ok:true,json:async()=>({...preview,chat:{...preview.chat,enabled:reads>1}})};}}),/已重新讀取/);
   assert.equal(calls.filter(c=>c.method==='PATCH').length,1);assert.equal(states.at(-1).chat.enabled,true);
@@ -189,7 +233,7 @@ test('browser confirms exact scope, cancels without PATCH, and reconciles lost r
 test('browser deadlines release a hung preview and reconcile an ambiguous timed-out PATCH',async()=>{
   const hung=(_url,{signal})=>new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>reject(Error('deadline')),{once:true}));
   await assert.rejects(toggleChatAccess({accountId:'a',chatId:'chat',enabled:true,fetcher:hung,timeoutMs:5}),/deadline/);
-  const preview={snapshot:'x'.repeat(64),chat:{id:'chat',name:'Synthetic',kind:'group',enabled:false},profile:'fixture',chatIds:[],selectedChatIds:[],managed:true,gatewayEnabled:true};let patches=0,reads=0;
+  const preview={snapshot:'x'.repeat(64),chat:{id:'chat',name:'Synthetic',kind:'group',enabled:false},profile:'fixture',chatIds:[],sendChatIds:[],selectedChatIds:[],managed:true,gatewayEnabled:true};let patches=0,reads=0;
   await assert.rejects(toggleChatAccess({accountId:'a',chatId:'chat',enabled:true,confirm:()=>true,timeoutMs:5,fetcher:(url,options)=>{
     if(options.method==='PATCH'){patches++;return hung(url,options);}reads++;return Promise.resolve({ok:true,json:async()=>preview});
   }}),/已重新讀取/);assert.equal(patches,1);assert.equal(reads,2);
