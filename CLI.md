@@ -266,6 +266,17 @@ linebridge search --profile work --query "meeting" --start-time "2026-10-06T00:0
 linebridge search --profile work --query "meeting" --end-time "2026-10-07T00:00:00Z" --limit 30
 ```
 
+## Masked verification codes
+
+The local dashboard has an optional per-account switch, **遮罩驗證碼**, off by default. Only the administrator can change it, and it applies from the next response without a reconnect. While it is on, `read`, `refresh`, `events`, `search` and the MCP tools return `*` in place of the digits of suspected verification codes, and a changed message has `codesMasked: true`. The original is not available to any AI client, with or without a token; tell the user to look in LINE or the dashboard instead of guessing the digits.
+
+Masking is a best-effort text rule, not a security boundary:
+
+- It replaces numbers of 4-8 digits, including full-width digits and one split by a single space or hyphen (`123 456`, `G-123456`), only when the same message also contains a cue such as `驗證碼`, `認証コード`, `인증번호`, `OTP`, `PIN`, `passcode` or the whole word `code`.
+- It misses codes with letters, unusual spacing or spelling, codes inside a URL, and codes sent in a different message from the cue. In a message with a cue it can also mask other 4-8 digit numbers, such as a year or an amount without separators. Longer numbers, URLs, decimals and amounts with separators are left alone.
+- It covers message text, card alt text and custom sticker text. Images, voice messages, names, IDs and timestamps are unchanged, and so is anything returned before the switch was turned on.
+- The encrypted archive, the search index and the dashboard keep the original. A client allowed to search can therefore still find a masked message by searching for its digits.
+
 ## Explicit sends
 
 Sending requires the user's explicit authorization, send permission, a designated chat, an explicit account/chat and a caller-supplied idempotency key. There is no implicit destination, auto-generated key, retry or batch send.

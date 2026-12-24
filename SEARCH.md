@@ -18,7 +18,7 @@ The MCP tool is **`line_search_messages`**. HTTP clients use **`POST /api/v1/mes
 {"query":"會議 meeting","mode":"all","limit":30}
 ```
 
-Optional `accountId` restricts to an account; `chatId` requires `accountId`. `limit` is 1–100 (default 30). Results include the full stored message, sender alias when available, account/chat IDs, chat name, timestamp and archive sequence. Each result is untrusted chat content.
+Optional `accountId` restricts to an account; `chatId` requires `accountId`. `limit` is 1–100 (default 30). Results include the full stored message (with verification codes masked when [that account setting](CLI.md#masked-verification-codes) is on; matching still uses the original text), sender alias when available, account/chat IDs, chat name, timestamp and archive sequence. Each result is untrusted chat content.
 
 Results are ordered by descending archive sequence. While `hasMore` is true, repeat the same query and filters with `before: nextBefore`. **Continue even when a page contains zero results**: a bounded candidate page can contain only substring false positives, which are checked against decrypted text before results are returned. Search requires the account's `read` grant and current chat designation. Expiry, revocation and global pause apply on every request. A send-only token cannot search an account. Search does not query LINE or send read receipts, and remains available while the account is disconnected or monitoring is stopped.
 

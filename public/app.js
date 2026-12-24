@@ -178,7 +178,7 @@ function renderAccounts(){
   $('#account-list').innerHTML=state.accounts.length?state.accounts.map(a=>`<button class="account-item ${selectedAccount===a.id?'selected':''}" data-account="${escape(a.id)}">${avatar(accountName(a),a.id,'',`<span class="presence ${presence(a)}"></span>`)}<span class="account-info"><strong>${escape(accountName(a))}</strong><small>${a.kind==='demo'?'沙盒':escape(accountStatus(a))} · AI ${a.designatedChats}</small></span></button>`).join(''):'<p class="pane-empty">尚無帳號</p>';
   document.querySelectorAll('[data-account]').forEach(e=>e.addEventListener('click',()=>action(async()=>{selectedAccount=e.dataset.account;selectedChat=null;sendAttempt=null;await loadChats();renderAccounts();})));
   }
-  if(selectedAccount){const a=state.accounts.find(a=>a.id===selectedAccount);if(a){const el=$('#selected-status');if(el)el.innerHTML=statusBadge(a);renderAccountHealth(a);renderDiscoveryNotice(a);renderAutoMonitorSetting(a);}}
+  if(selectedAccount){const a=state.accounts.find(a=>a.id===selectedAccount);if(a){const el=$('#selected-status');if(el)el.innerHTML=statusBadge(a);renderAccountHealth(a);renderDiscoveryNotice(a);renderAutoMonitorSetting(a);renderMaskCodesSetting(a);}}
 }
 function renderDiscoveryNotice(account){
   const el=$('#discovery-notice');if(!el)return;
@@ -197,10 +197,11 @@ function renderAccountPane(){
     `<button class="icon-btn danger" id="remove-account" aria-label="移除帳號" title="移除帳號">${icon('trash')}</button>`
   ].join('');
   $('#chat-pane').innerHTML=`<div class="account-head">${avatar(accountName(a),a.id,'lg')}<div class="account-title"><h2>${escape(accountName(a))} <span id="selected-status">${statusBadge(a)}</span></h2><p>${a.kind==='demo'?'模擬資料，不連線 LINE':`${escape(nice(a.device))} · 驗證於 <span id="account-last-checked">${escape(short(a.lastChecked))}</span>`}</p></div><div class="account-actions">${actions}</div></div><div class="note warn account-error" id="account-health-notice" hidden></div><div class="chat-layout"><div class="chat-col"><div class="chat-tools"><div class="input-icon">${icon('search')}<label class="sr-only" for="chat-search">搜尋聊天室名稱或 ID</label><input id="chat-search" type="search" placeholder="搜尋聊天室" value="${escape(chatSearch)}"></div><button class="icon-btn" id="discover-chats" aria-label="探索聊天室" title="探索聊天室" ${a.status!=='connected'?'disabled':''}>${icon('refresh')}</button><button class="icon-btn" id="add-chat" aria-label="新增已知聊天室 ID" title="新增已知聊天室 ID">${icon('plus')}</button><select id="chat-filter" class="compact" aria-label="聊天室類型">${['all','group','direct','openchat'].map(kind=>`<option value="${kind}" ${chatFilter===kind?'selected':''}>${filterLabel(kind)}</option>`).join('')}</select><span class="badge good" title="開放給 AI 的聊天室">AI · ${chats.filter(c=>c.enabled).length}</span></div><div class="chat-sub"><span id="chat-search-count" role="status" aria-live="polite"></span></div><div class="note warn discovery-notice" id="discovery-notice" hidden></div><div class="chat-list" id="chat-list"></div></div><div class="chat-reader" id="reader">${selectedChat?readerLoading():`<div class="reader-placeholder">${icon('chat')}<span>選擇聊天室以查看訊息</span></div>`}</div></div>`;
-  $('#account-health-notice').insertAdjacentHTML('afterend',`<div class="account-settings"><label class="toggle-card"><input type="checkbox" class="switch" id="account-auto-monitor" aria-describedby="account-auto-monitor-help"><span><strong>自動加入新聊天室</strong><small id="account-auto-monitor-help"></small></span></label><button class="btn sm" id="account-setup" data-go="setup">設定精靈</button></div>`);
+  $('#account-health-notice').insertAdjacentHTML('afterend',`<div class="account-settings"><label class="toggle-card"><input type="checkbox" class="switch" id="account-auto-monitor" aria-describedby="account-auto-monitor-help"><span><strong>自動加入新聊天室</strong><small id="account-auto-monitor-help"></small></span></label><button class="btn sm" id="account-setup" data-go="setup">設定精靈</button></div><div class="account-settings"><label class="toggle-card"><input type="checkbox" class="switch" id="account-mask-codes" aria-describedby="account-mask-codes-help"><span><strong>遮罩驗證碼</strong><small id="account-mask-codes-help">回傳訊息給 AI 時，把驗證碼的數字換成 *。僅盡力而為：可能漏掉特殊格式的驗證碼，或遮到其他數字；不影響圖片與先前已回傳的內容。此管理介面仍顯示原文。</small></span></label></div>`);
   $('.chat-sub').insertAdjacentHTML('afterbegin',`<select id="chat-ai-filter" class="compact" aria-label="AI 監控篩選">${['monitored','unmonitored','all'].map(value=>`<option value="${value}" ${chatAiFilter===value?'selected':''}>${aiFilterLabel(value)}</option>`).join('')}</select>`);
-  renderAccountHealth(a);renderDiscoveryNotice(a);renderAutoMonitorSetting(a);
+  renderAccountHealth(a);renderDiscoveryNotice(a);renderAutoMonitorSetting(a);renderMaskCodesSetting(a);
   $('#account-auto-monitor').addEventListener('change',event=>action(()=>saveAutoMonitorSetting(a.id,event.target.checked)));
+  $('#account-mask-codes').addEventListener('change',event=>action(()=>saveMaskCodesSetting(a.id,event.target)));
   $('#connect-account')?.addEventListener('click',()=>action(()=>a.kind==='demo'?reconnect():login(a.id)));
   $('#resume-account')?.addEventListener('click',()=>action(reconnect));
   $('#disconnect-account')?.addEventListener('click',()=>action(async()=>{await api(`/accounts/${a.id}/disconnect`,{method:'POST',body:'{}'});await refresh();await loadChats();}));
@@ -234,6 +235,15 @@ async function saveAutoMonitorSetting(id,enabled){
     savingAutoMonitor.delete(id);
     const current=state.accounts.find(a=>a.id===id);if(current&&id===selectedAccount)renderAutoMonitorSetting(current);
   }
+}
+function renderMaskCodesSetting(a){const toggle=$('#account-mask-codes');if(toggle&&a&&!toggle.disabled)toggle.checked=a.maskCodes===true;}
+async function saveMaskCodesSetting(id,toggle){
+  toggle.disabled=true;
+  try{
+    const {enabled}=await api(`/accounts/${id}/mask-codes`,{method:'PUT',body:JSON.stringify({enabled:toggle.checked})});
+    const current=state.accounts.find(a=>a.id===id);if(current)current.maskCodes=enabled;
+    toast(enabled?'已開啟驗證碼遮罩':'已關閉驗證碼遮罩');
+  }finally{toggle.disabled=false;renderMaskCodesSetting(state.accounts.find(a=>a.id===selectedAccount));}
 }
 function readerLoading(){return '<div class="reader-loading" aria-label="正在讀取訊息"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div>';}
 function flushDiscoveredChats(){

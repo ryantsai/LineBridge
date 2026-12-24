@@ -1465,7 +1465,7 @@
       "post": {
         "operationId": "searchMessages",
         "summary": "Search the persistent message archive in any language",
-        "description": "Literal Unicode substrings, mixed scripts and emoji. Case-insensitive NFKC normalization; no language dictionary or stemming. all matches each whitespace-separated term; phrase matches the entire normalized query. Time bounds filter message timestamps before pagination, excluding missing/invalid timestamps only when bounded. Either bound may be omitted. Results remain in descending archive sequence. Preserve query and all filters across pages. Supply nextBefore as before while hasMore is true, even for an empty page. Searches only saved message text; no LINE RPC or read receipt. Query text is not logged.",
+        "description": "Literal Unicode substrings, mixed scripts and emoji. Case-insensitive NFKC normalization; no language dictionary or stemming. all matches each whitespace-separated term; phrase matches the entire normalized query. Time bounds filter message timestamps before pagination, excluding missing/invalid timestamps only when bounded. Either bound may be omitted. Results remain in descending archive sequence. Preserve query and all filters across pages. Supply nextBefore as before while hasMore is true, even for an empty page. Searches only saved message text; no LINE RPC or read receipt. Query text is not logged. codesMasked:true on a message means the account owner’s optional setting replaced the digits of suspected verification codes with *; the original is not available to AI clients. Matching uses the original text, so searching for the digits still finds a masked message.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1701,6 +1701,7 @@
       "get": {
         "operationId": "pollEvents",
         "summary": "Read new captured messages from designated chats",
+        "description": "codesMasked:true on a message means the account owner’s optional setting replaced the digits of suspected verification codes with *; the original is not available to AI clients.",
         "parameters": [
           {
             "name": "id",
@@ -1763,7 +1764,7 @@
       "get": {
         "operationId": "readMessages",
         "summary": "Read recent messages without sending a read receipt",
-        "description": "Immediately attempts an upstream read, independently of the automatic refresh interval. With fresh=true, upstream failures return an error instead of a cached-only fallback. Requires read permission and a designated chat; does not start monitoring or reset its cursor. FLEX and RICH cards put their alt text and display text in text, with a card object (kind, altText, textSource, unavailableReason); card images, layout and links are never fetched.",
+        "description": "Immediately attempts an upstream read, independently of the automatic refresh interval. With fresh=true, upstream failures return an error instead of a cached-only fallback. Requires read permission and a designated chat; does not start monitoring or reset its cursor. FLEX and RICH cards put their alt text and display text in text, with a card object (kind, altText, textSource, unavailableReason); card images, layout and links are never fetched. codesMasked:true on a message means the account owner’s optional setting replaced the digits of suspected verification codes with *; the original is not available to AI clients.",
         "parameters": [
           {
             "name": "id",
