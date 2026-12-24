@@ -29,6 +29,8 @@ const errors=internal=>(error,req,res,next)=>{
   if(e.retryAfter)res.set('Retry-After',String(e.retryAfter));
   res.status(e.status).json({error:e.code,message:e.message,...(e.field?{field:e.field}:{})});
 };
+// The simple query parser keeps chatId[]=x as its own key; hub.events rejects null instead of reading every chat.
+const chatFilter=query=>Object.keys(query).some(key=>key.startsWith('chatId['))?null:query.chatId;
 export function createApps({hub,tunnels,root,adminPort=3210,gatewayPort=3211,cloudflare=new Cloudflare(hub.store,hub.vault,adminPort),instance=null,dataDir=null,shutdown,prepareMaintenance,requireToken=true,localSetup=new LocalSetup(hub,{gatewayPort})}) {
   const admin=express(),gateway=express();harden(admin);harden(gateway);
   const jobs=new Set();let draining=false;
@@ -96,7 +98,7 @@ export function createApps({hub,tunnels,root,adminPort=3210,gatewayPort=3211,clo
   }));
   admin.post('/admin/accounts/:id/monitor',asyncRoute(async(req,res)=>res.json(await hub.monitor(req.params.id,req.body.enabled))));
   admin.put('/admin/accounts/:id/local-access',(req,res)=>res.json(hub.setLocalAccess(req.params.id,req.body)));
-  admin.get('/admin/accounts/:id/events',(req,res)=>res.json(hub.events(adminActor,req.params.id,Number(req.query.after??0),Number(req.query.limit??100),req.query.chatId)));
+  admin.get('/admin/accounts/:id/events',(req,res)=>res.json(hub.events(adminActor,req.params.id,Number(req.query.after??0),Number(req.query.limit??100),chatFilter(req.query))));
   admin.post('/admin/messages/search',(req,res)=>res.json(hub.search(adminActor,req.body)));
   admin.get('/admin/accounts/:id/chats',(req,res)=>res.json(hub.chats(adminActor,req.params.id)));
   admin.post('/admin/accounts/:id/discover',asyncRoute(async(req,res)=>res.json(await hub.discover(req.params.id))));
@@ -171,7 +173,7 @@ export function createApps({hub,tunnels,root,adminPort=3210,gatewayPort=3211,clo
   gateway.get('/api/v1/status',(req,res)=>res.json({enabled:true,authentication:req.actor.local?'local':'token',accounts:hub.accounts(req.actor),setup:{dashboard:`http://127.0.0.1:${adminPort}`,mcp:`http://127.0.0.1:${gatewayPort}/mcp`,steps:['Pair your LINE account by scanning its QR code on your phone.','Designate chats, enable monitoring and create a scoped AI token.','Start a tunnel on this PC and connect your cloud AI with its HTTPS URL and token.']}}));
   gateway.get('/api/v1/accounts',(req,res)=>res.json(hub.accounts(req.actor)));
   gateway.get('/api/v1/accounts/:id/chats',(req,res)=>res.json(hub.chats(req.actor,req.params.id,{query:req.query.query,kind:req.query.kind})));
-  gateway.get('/api/v1/accounts/:id/events',(req,res)=>res.json(hub.events(req.actor,req.params.id,Number(req.query.after??0),Number(req.query.limit??100),req.query.chatId)));
+  gateway.get('/api/v1/accounts/:id/events',(req,res)=>res.json(hub.events(req.actor,req.params.id,Number(req.query.after??0),Number(req.query.limit??100),chatFilter(req.query))));
   gateway.post('/api/v1/messages/search',(req,res)=>res.json(hub.search(req.actor,jsonBody(req))));
   gateway.get('/api/v1/accounts/:id/chats/:chatId/messages',asyncRoute(async(req,res)=>res.json(await hub.read(req.actor,req.params.id,req.params.chatId,Number(req.query.limit ?? 30),req.query.cursor,freshQuery(req)))));
   gateway.post('/api/v1/accounts/:id/chats/:chatId/messages',asyncRoute(async(req,res)=>{const body=jsonBody(req);res.json(await hub.send(req.actor,req.params.id,req.params.chatId,body.text,req.headers['idempotency-key'],'text',{acknowledgeOaTransport:body.acknowledgeOaTransport}));}));

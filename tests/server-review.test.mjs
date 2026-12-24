@@ -174,7 +174,7 @@ test('event polling can be limited to one permitted chat and never turns a bad f
 test('HTTP and MCP event polling accept one permitted chat and reject a denied, empty or repeated filter',async t=>{
   const f=await gateway(t),headers=f.bearer([{accountId:f.account.id,read:true,send:false,chatIds:['demo-group']}]),url=`${f.base}/api/v1/accounts/${f.account.id}/events`;
   f.hub.designate(f.account.id,'demo-openchat',true);for(const chat of ['demo-group','demo-openchat'])f.hub.capture(f.account.id,chat,{id:`event-${chat}`,text:'synthetic'});
-  for(const [query,status] of [['',200],['?chatId=demo-group',200],['?chatId=demo-openchat',403],['?chatId=',400],['?chatId=demo-group&chatId=demo-openchat',400]]){
+  for(const [query,status] of [['',200],['?chatId=demo-group',200],['?chatId=demo-openchat',403],['?chatId=',400],['?chatId=demo-group&chatId=demo-openchat',400],['?chatId[]=demo-group',400],['?chatId%5Bx%5D=demo-group',400]]){
     const response=await fetch(url+query,{headers}),body=await response.json();assert.equal(response.status,status,query);if(status===200)assert.deepEqual(body.events.map(e=>e.chatId),['demo-group']);
   }
   const call=async chatId=>(await (await rpc(f.base,headers,{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'line_poll_events',arguments:{accountId:f.account.id,chatId}}})).text());
