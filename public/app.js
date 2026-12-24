@@ -1,5 +1,5 @@
 import {toggleChatAccess} from './chat-access.js';
-import {scopeText,saveTokenScope} from './token-scope.js';
+import {scopeText,saveTokenScope,shortenTokenExpiry} from './token-scope.js';
 import {createConnections,providerName} from './connections.js';
 import { prepareSendIntent } from './send-intent.js';
 import {label,errorText,coverage} from './locale.js';
@@ -443,10 +443,22 @@ $('#cancel-login').addEventListener('click',()=>action(cancelLogin));$('#close-l
 
 function renderTokens(){
   const accountLabel=id=>state.accounts.find(a=>a.id===id)?.label||'已移除帳號';
-  $('#token-list').innerHTML=state.tokens.length?state.tokens.map(t=>{const expired=Date.parse(t.expires_at)<=Date.now(),active=!t.revoked&&!expired,managed=t.grants.some(g=>g.localOnly);return `<div class="token${active?'':' inactive'}"><span class="token-icon">${icon('key')}</span><div class="token-main"><div class="token-title"><strong>${escape(t.name)}</strong>${badge(t.revoked?'已撤銷':expired?'已過期':'有效',active?'good':'')}</div><div class="token-grants">${t.grants.map(g=>`<span class="chip">${escape(accountLabel(g.accountId))} · ${[g.read?'讀取':null,g.send?'傳送':null].filter(Boolean).join(' + ')} · ${managed?'本機 AI 設定':escape(scopeText(g))}</span>`).join('')}</div><small>到期 ${escape(short(t.expires_at))} · 上次使用 ${escape(short(t.last_used))}</small></div>${active?`<div class="token-actions">${managed?'':`<button class="btn sm" data-token-scope="${escape(t.id)}">編輯範圍</button>`}<button class="btn sm danger" data-revoke="${escape(t.id)}">撤銷</button></div>`:''}</div>`;}).join(''):`<div class="empty compact"><span class="empty-icon">${icon('key')}</span><h3>尚無權杖</h3><p>建立權杖並啟動雲端連線，即可授權雲端 AI。</p></div>`;
+  $('#token-list').innerHTML=state.tokens.length?state.tokens.map(t=>{const expired=Date.parse(t.expires_at)<=Date.now(),active=!t.revoked&&!expired,managed=t.grants.some(g=>g.localOnly);return `<div class="token${active?'':' inactive'}"><span class="token-icon">${icon('key')}</span><div class="token-main"><div class="token-title"><strong>${escape(t.name)}</strong>${badge(t.revoked?'已撤銷':expired?'已過期':'有效',active?'good':'')}</div><div class="token-grants">${t.grants.map(g=>`<span class="chip">${escape(accountLabel(g.accountId))} · ${[g.read?'讀取':null,g.send?'傳送':null].filter(Boolean).join(' + ')} · ${managed?'本機 AI 設定':escape(scopeText(g))}</span>`).join('')}</div><small>到期 ${escape(short(t.expires_at))} · 上次使用 ${escape(short(t.last_used))}</small></div>${active?`<div class="token-actions">${managed?'':`<button class="btn sm" data-token-scope="${escape(t.id)}">編輯範圍</button><button class="btn sm" data-token-expiry="${escape(t.id)}">提前到期</button>`}<button class="btn sm danger" data-revoke="${escape(t.id)}">撤銷</button></div>`:''}</div>`;}).join(''):`<div class="empty compact"><span class="empty-icon">${icon('key')}</span><h3>尚無權杖</h3><p>建立權杖並啟動雲端連線，即可授權雲端 AI。</p></div>`;
   document.querySelectorAll('[data-revoke]').forEach(e=>e.addEventListener('click',()=>action(async()=>{await api(`/tokens/${e.dataset.revoke}`,{method:'DELETE'});toast('權杖已撤銷');await refresh();})));
   document.querySelectorAll('[data-token-scope]').forEach(e=>e.addEventListener('click',()=>action(()=>openTokenScope(e.dataset.tokenScope))));
+  document.querySelectorAll('[data-token-expiry]').forEach(e=>e.addEventListener('click',()=>action(()=>openTokenExpiry(e.dataset.tokenExpiry))));
 }
+let expiryToken=null;
+function openTokenExpiry(id){
+  const token=state.tokens.find(t=>t.id===id);if(!token)throw new Error('找不到權杖；請重新整理。');
+  expiryToken=token;$('#token-expiry-form').reset();$('#token-expiry-name').textContent=`權杖：${token.name} · 目前到期 ${when(token.expires_at)}`;$('#token-expiry-dialog').showModal();
+}
+$('#token-expiry-form').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;action(async()=>{
+  try{
+    if((await shortenTokenExpiry({token:expiryToken,value:form.elements.expiresAt.value,request:api})).cancelled)return;
+    $('#token-expiry-dialog').close();toast('已提前權杖到期時間');
+  }finally{await refresh();}
+});});
 // Chats the token may list: designated chats, plus undesignated chats it already
 // lists (which can only be removed). Each account keeps its current mode until changed.
 let scopeToken=null,scopeChats=new Map();

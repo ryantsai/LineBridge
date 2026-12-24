@@ -29,6 +29,14 @@ monitoring and AI access will stop. Chats monitored outside the managed scope
 confirmation reconciles them. The same ownership, conflict and stale-scope checks
 as a single toggle apply; narrowing never waits on a locked profile.
 
+To end a manual token's access sooner, choose **提前到期** beside it under
+**AI 存取** (`PUT /admin/tokens/:id/expiry` with only `expiresAt`). The time must
+be `YYYY-MM-DDTHH:mm:ss[.SSS]` with `Z` or an explicit UTC offset, later than now
+and earlier than the current expiry; the dashboard form uses Taipei time. The
+bearer, grants and other tokens stay the same. An expiry cannot be extended:
+create a new token for longer access. Revoked, expired and Local AI setup tokens
+are refused.
+
 Saved authorization and LINE receiver health are separate. A saved toggle does
 not prove live reception; consult each monitor stream's fresh success/error
 evidence. The permission request has a deadline and does not wait for LINE polls.

@@ -6,7 +6,7 @@ import { DemoDriver } from './drivers.mjs';
 import { ProtocolWorker } from './worker.mjs';
 import { capture, cachedNames, enrich, inboxMessages, monitorStatus } from './inbox.mjs';
 import { fail, HubError, SendRejectedError, publicError, asHubError, invalid } from './errors.mjs';
-import {initializeSearch,searchInput,searchArchive,normalizeText} from './search.mjs';
+import {initializeSearch,searchInput,searchTime,searchArchive,normalizeText} from './search.mjs';
 import {ACCOUNT_CHECK_TIMEOUT_MS,ACCOUNT_CHECK_INTERVAL_MS,accountDiagnostic,accountRetryDelay} from './account-health.mjs';
 import {refreshIntervalSeconds,automaticDiscoveryDelayMs,MIN_REFRESH_INTERVAL_SECONDS,MAX_REFRESH_INTERVAL_SECONDS} from './monitor-policy.mjs';
 import {DebugLogging} from './debug-logging.mjs';
@@ -20,6 +20,7 @@ export const MAX_SCOPE_CHATS=1000;
 const grantFields={accountId:z.string().min(1),read:z.boolean(),send:z.boolean(),chatIds:z.array(z.string().min(1).max(150)).min(1).max(MAX_SCOPE_CHATS).optional()};
 const tokenInput=z.object({name:z.string().trim().min(1).max(80),days:z.number().int().min(1).max(90).default(7),grants:z.array(z.object({...grantFields,localOnly:z.literal(true).optional()}).strict()).min(1).max(30)}).strict();
 const tokenScopeInput=z.object({grants:z.array(z.object(grantFields).strict()).min(1).max(30),currentGrants:z.array(z.object({accountId:z.string(),read:z.boolean(),send:z.boolean(),chatIds:z.array(z.string()).max(1000).optional(),localOnly:z.boolean().optional()}).strict()).max(30),confirmed:z.literal(true)}).strict();
+const tokenExpiryInput=z.object({expiresAt:searchTime}).strict();
 // Order-insensitive identity of a grant list; omitted chatIds (all designated chats) differs from any list.
 const grantKey=grants=>JSON.stringify(grants.map(g=>[g.accountId,g.read,g.send,g.chatIds?[...g.chatIds].sort():null,g.localOnly===true]).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0));
 // Mirror LineJS's email-login checks so a malformed value fails here, before any LINE request.
@@ -509,6 +510,20 @@ export class Hub {
         }
       }
       this.store.setTokenGrants(id,data.grants);this.store.audit('local-admin','token.scope',null,null,'ok');
+      const {hash,...safe}=this.store.token(id);return safe;
+    });
+  }
+  // Only ever earlier: extending would renew a bearer its holder should have lost.
+  shortenTokenExpiry(id,input) {
+    const at=Date.parse(tokenExpiryInput.parse(input).expiresAt);
+    return this.store.transaction(()=>{
+      const token=this.store.token(id),now=Date.now();
+      if(!token)fail(404,'token_not_found','Token not found.');
+      if(token.revoked||!(Date.parse(token.expires_at)>now))fail(409,'token_inactive','Revoked or expired tokens cannot be changed. Create a new token instead.');
+      if(token.grants.some(g=>g.localOnly))fail(409,'managed_token','This is the Local AI setup token. Its expiry cannot be changed here.');
+      if(at<=now)fail(400,'expiry_past','Choose a future expiry, or revoke the token to end access now.');
+      if(at>=Date.parse(token.expires_at))fail(400,'expiry_not_earlier','The new expiry must be earlier than the current one. Create a new token for longer access.');
+      this.store.setTokenExpiry(id,new Date(at).toISOString());this.store.audit('local-admin','token.expiry',null,null,'ok');
       const {hash,...safe}=this.store.token(id);return safe;
     });
   }

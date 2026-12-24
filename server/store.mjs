@@ -52,6 +52,7 @@ export class Store {
   }
   token(id) { const r = this.db.prepare('SELECT * FROM tokens WHERE id=?').get(id); return r && { ...r, grants: JSON.parse(r.grants) }; }
   setTokenGrants(id,grants) { this.db.prepare('UPDATE tokens SET grants=? WHERE id=?').run(JSON.stringify(grants),id);this.setSetting(`tokenGrantRevision:${id}`,this.setting(`tokenGrantRevision:${id}`,0)+1); }
+  setTokenExpiry(id,expiresAt) { this.db.prepare('UPDATE tokens SET expires_at=? WHERE id=?').run(expiresAt,id); }
   tokenByHash(hash) { const r = this.db.prepare('SELECT id FROM tokens WHERE hash=?').get(hash); return r && this.token(r.id); }
   tokens() { return this.db.prepare('SELECT id FROM tokens ORDER BY created_at DESC').all().map(r => this.token(r.id)); }
   revoke(id) { this.db.prepare('UPDATE tokens SET revoked=1 WHERE id=?').run(id);this.setSetting(`tokenRevocation:${id}`,this.setting(`tokenRevocation:${id}`,0)+1); }
