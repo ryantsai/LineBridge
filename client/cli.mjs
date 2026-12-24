@@ -16,7 +16,7 @@ const common = ['profile','url','timeout-ms','credential-stdin'];
 const commandOptions = {
   discover:['data-dir'],
   version:[],
-  accounts:[], chats:['account','name','kind'], read:['account','chat','limit','cursor'], refresh:['account','chat','limit'], events:['account','after','limit'],
+  accounts:[], chats:['account','name','kind'], read:['account','chat','limit','cursor'], refresh:['account','chat','limit'], events:['account','chat','after','limit'],
   search:['query','query-file','query-stdin','account','chat','mode','before','limit','start-time','end-time'],
   send:['account','chat','key','text','text-file','stdin','acknowledge-oa-transport'],
   'send-flex':['account','chat','key','payload','payload-file','stdin'],
@@ -36,7 +36,7 @@ export const HELP = `LineBridge ${VERSION} data client (Node.js 24+, Windows/mac
   linebridge chats --account ACCOUNT [--name TEXT] [--kind direct|group|openchat]
   linebridge read --account ACCOUNT --chat CHAT [--limit 30] [--cursor CURSOR]
   linebridge refresh --account ACCOUNT --chat CHAT [--limit 30]
-  linebridge events --account ACCOUNT [--after 0] [--limit 100]
+  linebridge events --account ACCOUNT [--chat CHAT] [--after 0] [--limit 100]
   linebridge search --query QUERY [--account ACCOUNT] [--chat CHAT]
                     [--mode all|phrase] [--before SEQUENCE] [--limit 30]
                     [--start-time TIMESTAMP] [--end-time TIMESTAMP]
@@ -202,7 +202,7 @@ async function execute(argv,context) {
     if(values.kind!==undefined){if(!['direct','group','openchat'].includes(values.kind))usage('Use --kind direct, group or openchat.');params.set('kind',values.kind);}
     request={path:`${base}/chats${params.size?`?${params}`:''}`,filter:params.size?{name:params.has('query')?nameKey(params.get('query')):null,kind:params.get('kind')}:null};
   }
-  if(command==='events')request={path:`${base}/events?${new URLSearchParams({after:String(integer(values.after,0,0,Number.MAX_SAFE_INTEGER,'after')),limit:String(limit)})}`};
+  if(command==='events')request={path:`${base}/events?${new URLSearchParams({after:String(integer(values.after,0,0,Number.MAX_SAFE_INTEGER,'after')),limit:String(limit),...(chat?{chatId:chat}:{})})}`};
   if(command==='read'||command==='refresh') {
     const params=new URLSearchParams({limit:String(limit)});
     if(command==='refresh')params.set('fresh','true');
@@ -249,6 +249,8 @@ async function execute(argv,context) {
   const {filter,...call}=request??{};
   const result=await gatewayRequest({...call,url:selected.url,credentials:selected,timeoutMs:context.timeoutMs,fetchImpl:context.fetchImpl});
   if(filter&&Array.isArray(result))return result.filter(c=>(!filter.kind||c?.kind===filter.kind)&&(!filter.name||nameKey(c?.name).includes(filter.name)));
+  // An older gateway ignores chatId; its cursor still covers every event it returned.
+  if(command==='events'&&chat&&Array.isArray(result?.events))return {...result,events:result.events.filter(e=>e?.chatId===chat)};
   if(command==='media'){
     // Validate the kind the gateway declared; older gateways only return images.
     const audio=result.kind==='audio';

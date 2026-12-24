@@ -52,7 +52,7 @@ CLI events --profile P --account A --after AFTER --limit 100
 
 Page only as far as the request needs, keep every filter unchanged, and stop when results end, the bound is met or a cursor repeats (track the cursors seen). Never create a background watcher or recurring task.
 
-- Recent events: start with `--after` set to `accounts[].monitor.lastSequence` minus the number wanted (minimum 0) instead of paging from 0, then pass each returned `cursor` as the next `--after`.
+- Recent events: start with `--after` set to `accounts[].monitor.lastSequence` minus the number wanted (minimum 0) instead of paging from 0, then pass each returned `cursor` as the next `--after`. When only one chat matters, add `--chat C` and keep a separate cursor for it.
 - OpenChat `read`: pass the returned opaque `cursor` as `--cursor`.
 - `search`: while `hasMore` is true, pass `nextBefore` as `--before` with the same query, mode, account, chat and time bounds, even after an empty page. `--start-time` (inclusive) and `--end-time` (exclusive) need `Z` or an explicit UTC offset: confirm an ambiguous timezone, use midnight to the next midnight for a local day, never assume the host's timezone, and check the installed help first (older releases lack them). See [time ranges](../../../SEARCH.md#date-and-time-ranges).
 

@@ -77,6 +77,8 @@ test('installed entrypoint uses scoped gateway reads/search/events and preserves
   const read=await cli(['read','--account',account.id,'--chat','demo-group','--limit','1']);assert.equal(read.json.messages.length,1);assert.equal(read.json.messages[0].text,text);assert.equal(read.json.untrustedContent,true);
   const events=await cli(['events','--account',account.id,'--limit','1']);assert.equal(events.json.events.length,1);assert.equal(events.json.events[0].message.text,text);
   const after=await cli(['events','--account',account.id,'--after',String(events.json.cursor)]);assert.deepEqual(after.json.events,[]);assert.equal(after.json.cursor,events.json.cursor);
+  const filtered=await cli(['events','--account',account.id,'--chat','demo-group']);assert.equal(filtered.json.events[0].chatId,'demo-group');assert.deepEqual((await cli(['events','--account',account.id,'--chat','demo-openchat'])).json.events,[]);
+  const unknown=await cli(['events','--account',account.id,'--chat','missing']);assert.equal(unknown.code,4);assert.equal(unknown.json.error,'chat_not_designated');
   for(let i=0;i<3;i++)hub.capture(account.id,'demo-group',{id:`synthetic-search-${i}`,text:`會議 page ${i}`,timestamp:new Date().toISOString()});
   const sequences=[];let before;
   do {
