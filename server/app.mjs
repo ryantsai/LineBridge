@@ -86,7 +86,7 @@ export function createApps({hub,tunnels,root,adminPort=3210,gatewayPort=3211,clo
   admin.get('/admin/accounts/:id/login',(req,res)=>res.json(hub.loginState(req.params.id)));
   admin.post('/admin/accounts/:id/reconnect',asyncRoute(async(req,res)=>res.json(await hub.connect(req.params.id))));
   admin.post('/admin/accounts/:id/disconnect',(req,res)=>{hub.disconnect(req.params.id,req.body.forget===true);res.json({ok:true});});
-  admin.delete('/admin/accounts/:id',asyncRoute(async(req,res)=>{const setup=await localSetup.revoke(req.params.id);if(setup.phase==='cleanup_required')fail(503,'credential_store_unavailable','Access is revoked. Unlock protected storage and retry removal to clean up the managed profile.');hub.remove(req.params.id);res.json({ok:true});}));
+  admin.delete('/admin/accounts/:id',asyncRoute(async(req,res)=>{const setup=await localSetup.revoke(req.params.id);if(setup.phase==='cleanup_required')fail(503,'credential_store_unavailable','Access is revoked. Unlock protected storage and retry removal to clean up the managed profile.');res.json({ok:true,walCleared:hub.remove(req.params.id)});}));
   admin.post('/admin/accounts/:id/local-setup',asyncRoute(async(req,res)=>res.json(await localSetup.enable(req.params.id,req.body))));
   admin.patch('/admin/accounts/:id/local-setup',asyncRoute(async(req,res)=>res.json(await localSetup.updateSettings(req.params.id,req.body))));
   admin.delete('/admin/accounts/:id/local-setup',asyncRoute(async(req,res)=>res.json(await localSetup.revoke(req.params.id))));

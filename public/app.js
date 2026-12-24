@@ -204,7 +204,7 @@ function renderAccountPane(){
   $('#connect-account')?.addEventListener('click',()=>action(()=>a.kind==='demo'?reconnect():login(a.id)));
   $('#resume-account')?.addEventListener('click',()=>action(reconnect));
   $('#disconnect-account')?.addEventListener('click',()=>action(async()=>{await api(`/accounts/${a.id}/disconnect`,{method:'POST',body:'{}'});await refresh();await loadChats();}));
-  $('#remove-account').addEventListener('click',()=>action(async()=>{if(!confirm(`移除「${accountName(a)}」？登入憑證與封存訊息都會刪除。`))return;await api(`/accounts/${a.id}`,{method:'DELETE'});selectedAccount=null;selectedChat=null;chats=[];await refresh();renderAccountPane();}));
+  $('#remove-account').addEventListener('click',()=>action(async()=>{if(!confirm(`移除「${accountName(a)}」？登入憑證與封存訊息都會刪除。`))return;const {walCleared}=await api(`/accounts/${a.id}`,{method:'DELETE'});selectedAccount=null;selectedChat=null;chats=[];await refresh();renderAccountPane();if(!walCleared)toast('帳號已移除，但資料庫檔案仍可能留有舊的加密內容。請關閉其他開啟資料庫的程式，再重新啟動 LineBridge。',true);}));
   $('#discover-chats').addEventListener('click',()=>action(async()=>{const button=$('#discover-chats');button.disabled=true;button.classList.add('busy');try{const result=await api(`/accounts/${a.id}/discover`,{method:'POST',body:'{}'});showDiscoveredChats(a.id,result.chats);toast(`找到 ${result.chats.length} 個聊天室${result.warnings.length?'（部分探索失敗）':''}`,!!result.warnings.length);await refresh();}finally{button.disabled=a.status!=='connected';button.classList.remove('busy');}}));
   $('#chat-filter').addEventListener('change',event=>{chatFilter=event.target.value;renderChatList();});
   $('#chat-ai-filter').addEventListener('change',event=>{chatAiFilter=event.target.value;renderChatList();});
