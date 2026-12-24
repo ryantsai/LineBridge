@@ -95,6 +95,7 @@ export function createApps({hub,tunnels,root,adminPort=3210,gatewayPort=3211,clo
     try{res.json(await chatAccess.applyScope(req.params.id,req.body,{signal:controller.signal}));}finally{res.off('close',cancel);}
   }));
   admin.post('/admin/accounts/:id/monitor',asyncRoute(async(req,res)=>res.json(await hub.monitor(req.params.id,req.body.enabled))));
+  admin.post('/admin/accounts/:id/monitor/gap/acknowledge',(req,res)=>res.json(hub.acknowledgeTalkGap(req.params.id,req.body.gapAt)));
   admin.put('/admin/accounts/:id/local-access',(req,res)=>res.json(hub.setLocalAccess(req.params.id,req.body)));
   admin.get('/admin/accounts/:id/events',(req,res)=>res.json(hub.events(adminActor,req.params.id,Number(req.query.after??0),Number(req.query.limit??100))));
   admin.post('/admin/messages/search',(req,res)=>res.json(hub.search(adminActor,req.body)));

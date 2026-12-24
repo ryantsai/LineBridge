@@ -114,6 +114,27 @@ test('only the local admin can save refresh settings, with strict bounds and sta
   assert.equal((await fetch(`${base}/admin/refresh-settings`,{method:'PUT',headers:{Authorization:`Bearer ${token.token}`,'Content-Type':'application/json'},body:'{"intervalSeconds":3}'})).status,404);
 });
 
+test('only the local admin can acknowledge a Talk gap, and only the one shown',async t=>{
+  const store=new Store(':memory:'),hub=new Hub(store,new Vault(randomBytes(32),'test')),adminPort=await freePort(),gatewayPort=await freePort(),root=resolve('.'),tunnels=new Tunnels(store,hub.vault,root,gatewayPort);
+  const apps=createApps({hub,tunnels,root,adminPort,gatewayPort}),adminServer=apps.admin.listen(adminPort,'127.0.0.1'),gatewayServer=apps.gateway.listen(gatewayPort,'127.0.0.1');
+  t.after(()=>{hub.close();tunnels.close();adminServer.closeAllConnections();gatewayServer.closeAllConnections();adminServer.close();gatewayServer.close();store.close();});
+  const a=store.addAccount('Synthetic LINE gap','line','IOSIPAD'),other=store.addAccount('Other gap','line','IOSIPAD'),old='2026-10-03T00:00:00.000Z',newer='2026-10-04T00:00:00.000Z';
+  for(const {id} of [a,other]){store.setSetting(`monitor:${id}`,true);store.setSetting(`talkGap:${id}`,newer);}
+  const base=`http://127.0.0.1:${adminPort}`,path=id=>`/admin/accounts/${id}/monitor/gap/acknowledge`,gap=id=>store.setting(`talkGap:${id}`,null);
+  const cookie=(await fetch(base)).headers.get('set-cookie').split(';')[0],post=(id,body,headers={Cookie:cookie,Origin:base,'X-Line-Bridge':'dashboard'})=>fetch(base+path(id),{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+  assert.equal((await post(a.id,{gapAt:newer},{})).status,401);
+  assert.equal((await post(a.id,{gapAt:newer},{Cookie:cookie})).status,403);
+  const token=hub.createToken({name:'AI',grants:[{accountId:a.id,read:true,send:true}]});
+  assert.equal((await fetch(`http://127.0.0.1:${gatewayPort}${path(a.id)}`,{method:'POST',headers:{Authorization:`Bearer ${token.token}`,'Content-Type':'application/json'},body:JSON.stringify({gapAt:newer})})).status,404);
+  for(const body of [{},{gapAt:null},{gapAt:[newer]}])assert.equal((await post(a.id,body)).status,400);
+  const stale=await post(a.id,{gapAt:old});assert.equal(stale.status,409);assert.equal((await stale.json()).error,'gap_changed');assert.equal(gap(a.id),newer);
+  assert.equal((await post('missing',{gapAt:newer})).status,404);
+  const revision=store.setting(`monitorRevision:${a.id}`,0);
+  const done=await post(a.id,{gapAt:newer});assert.equal(done.status,200);assert.equal((await done.json()).enabled,true);
+  assert.equal(gap(a.id),null);assert.equal(gap(other.id),newer);assert.equal(store.setting(`monitor:${a.id}`,false),true);assert.equal(store.setting(`monitorRevision:${a.id}`,0),revision);
+  assert.equal((await post(a.id,{gapAt:newer})).status,200,'repeating it is harmless');
+});
+
 test('same-VM HTTP and official MCP clients read/send without minting a token',async t=>{
   const {hub,store,base,adminBase}=await localGateway(t);
   assert.deepEqual(await (await fetch(`${base}/api/v1/accounts`)).json(),[]);
