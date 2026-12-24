@@ -66,7 +66,8 @@ export class ProtocolWorker {
         if(message.type==='capture')this.capture(message.accountId,message.chatId,message.message);
         else {
           if(typeof message.key!=='string'||message.key.length>256)throw new Error('Invalid storage key');
-          if(message.operation==='delete')this.store.deleteSecret(message.accountId,message.key);
+          if(message.key==='gap.talk'&&message.operation==='set'){if(typeof message.value?.at!=='string')throw new Error('Invalid gap marker');this.store.setSetting(`talkGap:${message.accountId}`,message.value.at);}
+          else if(message.operation==='delete')this.store.deleteSecret(message.accountId,message.key);
           else if(message.operation==='set')this.store.putSecret(message.accountId,message.key,this.vault.seal(message.value,`${message.accountId}:${message.key}`));
           else throw new Error('Invalid storage operation');
         }

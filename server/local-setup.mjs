@@ -64,7 +64,7 @@ export class LocalSetup {
     const allSelected=same(this.hub.store.chats(id).filter(c=>c.enabled).map(c=>c.id),record.chatIds);
     const grantActive=record.phase==='enabled'&&current?.phase==='enabled'&&current.tokenId===record.tokenId&&!!token&&!token.revoked&&Date.parse(token.expires_at)>Date.now();
     const endpointMatches=record.url===this.url;
-    const ready=grantActive&&credentialStatus==='protected'&&endpointMatches&&this.hub.store.setting('aiEnabled',true)&&allSelected&&monitor?.health==='healthy';
+    const ready=grantActive&&credentialStatus==='protected'&&endpointMatches&&this.hub.store.setting('aiEnabled',true)&&allSelected&&['healthy','gap'].includes(monitor?.health);
     return {phase:record.phase,ready,grantActive,profile:record.profile,url:record.url,permissions:{read:true,send:true},chatIds:record.chatIds,autoMonitorNewChats:record.autoMonitorNewChats===true,
       expiresAt:token?.expires_at??null,protection:this.credentials.protection,credentialStatus,monitor,selectionChanged:!allSelected,
       health:ready?'ready':!grantActive?'disabled':credentialStatus!=='protected'?credentialStatus:!endpointMatches?'endpoint_changed':!allSelected?'selection_changed':!this.hub.store.setting('aiEnabled',true)?'paused':account?.kind==='demo'?'sandbox':monitor?.health??'disconnected'};

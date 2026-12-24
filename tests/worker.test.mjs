@@ -159,3 +159,10 @@ test('a superseded driver stub cannot unregister or disconnect a newer session',
   assert.deepEqual(await probe(),{ok:true});assert.equal((await worker.call('read',{accountId:id})).tag,'second');
   second.stop();assert.equal(worker.events.has(id),false);await assert.rejects(probe(),{code:'account_disconnected'});
 });
+
+test('the Talk gap marker is stored as a plain setting, not in the vault',t=>{
+  const store=new Store(':memory:'),vault=new Vault(randomBytes(32),'test'),a=store.addAccount('Gap','line','IOSIPAD'),acks=[];t.after(()=>store.close());
+  const worker=new ProtocolWorker(store,vault,()=>{});worker.write=m=>acks.push(m);
+  worker.handle({type:'storage',id:'g1',accountId:a.id,operation:'set',key:'gap.talk',value:{at:'2026-10-03T00:00:00.000Z'}});
+  assert.equal(acks.at(-1).ok,true);assert.equal(store.setting(`talkGap:${a.id}`,null),'2026-10-03T00:00:00.000Z');assert.equal(store.secret(a.id,'gap.talk'),undefined);
+});

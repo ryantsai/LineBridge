@@ -209,7 +209,7 @@ export class Hub {
     const fresh=!this.store.setting(`monitor:${id}`,false),driver=enabled?this.driver(id):this.runtime.get(id)?.driver;
     const revision=previousRevision+1;this.store.setSetting(`monitorRevision:${id}`,revision);
     const r=this.runtime.get(id);if(r)r.monitorStreams=enabled&&account.kind==='demo'?{demo:{channel:'demo',status:'running'}}:{};
-    this.store.setSetting(`monitor:${id}`,enabled);
+    this.store.setSetting(`monitor:${id}`,enabled);if(enabled&&fresh)this.store.setSetting(`talkGap:${id}`,null);
     this.cancelDiscovery(r);
     // Apply the preference immediately (capture obeys it), but serialize worker
     // controls so a delayed start cannot run after a newer stop. Skip controls

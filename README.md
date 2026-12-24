@@ -191,7 +191,7 @@ CLI_COMMAND events --profile PROFILE_NAME --account ACCOUNT_ID --after AFTER --l
 ```
 
 - **自由文字：**搜尋字詞、訊息內容與 Flex 內容一律經 `--query-file`、`--text-file`、`--payload-file` 或標準輸入傳入，不要放在命令列參數。經 Windows `linebridge.cmd` 啟動時，cmd.exe 會展開參數中的 `%VAR%`、移除引號，甚至執行以 `&` 串接的指令；直接呼叫 discovery 回傳的 `cli.node` 與 `cli.script` 可避開這一層。
-- **確認真正收訊：**`accounts` 的 `connected`／`accountHealth` 只證明帳號驗證。另檢查 `monitor.enabled`、`monitor.health` 與**每個** `monitor.streams` 的 `health`、`lastAttemptAt`、`lastSuccessAt`。以伺服器 `monitor.checkedAt` 與 `staleAfterMs` 判斷新鮮度；目前門檻為更新間隔 + 60,000 ms，新預設 75,000 ms，既存設定可能不同。只有訊息／游標持久保存並確認後才更新成功時間，空輪詢也可成功。HTTP 200、結束代碼 0、單一健康串流或 sandbox 都不足以證明所有 LINE 收訊正常。[健康狀態與排錯](CLI.md#receiver-health)。
+- **確認真正收訊：**`accounts` 的 `connected`／`accountHealth` 只證明帳號驗證。另檢查 `monitor.enabled`、`monitor.health` 與**每個** `monitor.streams` 的 `health`、`lastAttemptAt`、`lastSuccessAt`。以伺服器 `monitor.checkedAt` 與 `staleAfterMs` 判斷新鮮度；目前門檻為更新間隔 + 60,000 ms，新預設 75,000 ms，既存設定可能不同。只有訊息／游標持久保存並確認後才更新成功時間，空輪詢也可成功。HTTP 200、結束代碼 0、單一健康串流或 sandbox 都不足以證明所有 LINE 收訊正常。`gap` 表示仍在收訊，但 LINE 曾以完整同步接續，期間**可能有漏訊息**（`gapAt` 只是偵測時間）；不影響讀取與傳送，關閉再重新開啟監聽即可清除。[健康狀態與排錯](CLI.md#receiver-health)。
 - **自動與立即更新：**OpenChat 改為單一帳號事件入口，預設每 15 秒集中查詢並加入 ±20% 抖動，只對已指定房間限量補取。畫面更新預設 15 秒；「監控」頁的「每 … 秒更新」可存為全域 3–3600 秒。既存設定保留，原本存為 60 秒者需在此改為 15。Talk 在持久保存後等 250 毫秒再發長輪詢；連續快速空回應會放慢至最多 5 秒。其 180 秒期限與健康門檻分開，安靜的請求可能先變 `stale`，不等於已逾時。`refresh` 立即讀取指定聊天室，不送已讀回條、不重設游標；上游失敗不以快取假裝成功。集中查詢不保證總請求更少。[同步設計、遷移與流量取捨](CLI.md#central-openchat-sync-and-recovery)。
 - **除錯紀錄：**在「紀錄」頁開啟「除錯紀錄」，可記錄每次畫面更新、LINE 輪詢、帳號驗證及立即更新訊息的狀態、耗時與錯誤類型。預設關閉，設定會保存；關閉後停止新增除錯項目。紀錄不含訊息內容或憑證，共保留最近 2,000 筆活動，頁面顯示最近 80 筆。
 - **有限讀取：**`read`／`refresh` 每頁最多 100 則。Talk 只取近期訊息，OpenChat 用回傳游標讀取有限頁面。核對 `coverage`、`upstreamError`、本機備援；不能宣稱全部歷史、全部聊天室或 LINE 原生「未讀」。
