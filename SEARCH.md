@@ -2,6 +2,8 @@
 
 LineBridge stores every successfully captured message from **monitored, designated chats** in the local SQLite database. There is no count or age retention limit. Disabling monitoring stops new captures; removing a chat designation keeps its archive but immediately removes AI access to it. Removing an account deletes that account's messages and index entries.
 
+Account removal also overwrites the deleted ciphertext in `bridge.sqlite` and empties its WAL. This is complete only for messages archived since this behavior was added: SQLite may already have left fragments of older messages in unused space, even if they were never deleted, and removal does not find those. If another program holds the database open, the removal still succeeds, but the dashboard warns that old ciphertext may remain until that program closes and LineBridge restarts. Removal also does not clean residue from earlier deletions, copies or backups of the data directory, or `backups/before-archive-*.sqlite` snapshots. Keyed index fragments of removed messages are no longer searchable, but can remain in the index until SQLite merges its segments. Overwriting works at the database-file level; it cannot erase older blocks kept by an SSD or by filesystem snapshots.
+
 The monitor waits for the message and its index to commit before acknowledging capture or advancing the LINE checkpoint. Failed writes roll back and cause the listener to retry. Upstream account/chat/message identifiers deduplicate replayed messages. SQLite uses WAL and `synchronous=FULL`.
 
 ## Any language

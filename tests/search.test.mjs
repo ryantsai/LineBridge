@@ -4,6 +4,7 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve,sep} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {Store} from '../server/store.mjs';
 import {Vault} from '../server/vault.mjs';
 import {Hub,adminActor} from '../server/hub.mjs';
@@ -89,6 +90,28 @@ test('the SQLite database, WAL and contentless index contain no message plaintex
   assert.equal(hub.search(adminActor,{query:'UniquePlaintext'}).results.length,1);
   assert.equal(store.db.prepare('SELECT terms FROM message_search').get().terms,null);
   for(const suffix of ['', '-wal'])assert.equal(readFileSync(path+suffix).includes(Buffer.from(text)),false);
+});
+
+test('removing an account leaves none of its ciphertext in the database or WAL, and a held WAL is reported rather than failing',async t=>{
+  const directory=mkdtempSync(join(tmpdir(),'linebridge-search-')),path=join(directory,'bridge.sqlite');
+  const {store,hub,id,add}=await setup(t,path);
+  t.after(()=>{const target=resolve(directory);if(!target.startsWith(resolve(tmpdir())+sep)||!target.split(sep).at(-1).startsWith('linebridge-search-'))throw new Error('Unsafe cleanup');rmSync(target,{recursive:true,force:true});});
+  const fixture=async label=>{const {id}=await hub.addAccount({label,kind:'demo'});hub.designate(id,'demo-group',true);await hub.monitor(id,true);return id;};
+  // Interleaved accounts share pages; the varied lengths cover in-page cells and overflow pages.
+  const fill=target=>{for(let i=0;i<60;i++)for(const [account,name] of [[target,'removed'],[id,'kept']])hub.capture(account,'demo-group',{id:`${name}-${i}`,text:randomBytes(i%10===9?6000:20+i*7).toString('base64')});};
+  const ciphers=account=>store.db.prepare('SELECT cipher FROM messages WHERE account_id=?').all(account).map(row=>row.cipher);
+  const chunks=values=>values.flatMap(value=>[...value.matchAll(/.{32}/gs)].map(([chunk])=>chunk));
+  const residue=values=>{const bytes=['','-wal'].map(suffix=>readFileSync(path+suffix,'latin1')).join('\0');return chunks(values).filter(chunk=>bytes.includes(chunk)).length;};
+  const first=await fixture('Removed sandbox');fill(first);const removed=ciphers(first);
+  assert.equal(removed.length,60);assert.ok(residue(removed)>=removed.length,'the scan must find the ciphertext before removal');
+  const cleared=hub.remove(first);
+  assert.equal(residue(removed),0);assert.equal(cleared,true);assert.equal(ciphers(id).length,60);assert.ok(residue(ciphers(id))>0);
+
+  const second=await fixture('Held sandbox');fill(second);const held=ciphers(second),reader=new DatabaseSync(path);
+  reader.exec('BEGIN');reader.prepare('SELECT count(*) FROM messages').get();store.db.exec('PRAGMA busy_timeout=1');
+  assert.equal(hub.remove(second),false);assert.equal(store.account(second),undefined);assert.equal(ciphers(second).length,0);assert.ok(residue(held)>0);
+  reader.exec('COMMIT');reader.close();
+  assert.equal(hub.remove(await fixture('Next sandbox')),true,'a later removal clears the held WAL');assert.equal(residue(held),0);
 });
 
 test('time ranges use message instants, inclusive start/exclusive end, and preserve archive ordering',async t=>{

@@ -199,7 +199,7 @@ export class Hub {
     if(forget) this.store.deleteSecrets(id);
     this.store.audit('local-admin',forget?'account.forget':'account.disconnect',id,null,'ok');
   }
-  remove(id) {this.disconnect(id,true);this.store.removeAccount(id);this.runtime.delete(id);}
+  remove(id) {this.disconnect(id,true);const walCleared=this.store.removeAccount(id);this.runtime.delete(id);return walCleared;}
   capture(id,chat,message){return capture(this.store,this.vault,id,chat,message);}
   async monitor(id,enabled,{expectedRevision,restore=false}={}){
     const account=this.record(id);
