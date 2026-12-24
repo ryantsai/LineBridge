@@ -375,10 +375,16 @@ export class Hub {
           result={messages:[],cursor:null,coverage:'Encrypted local inbox; upstream history is currently unavailable.',upstreamError:publicError(error).code};
         }
         this.authorize(actor,id,'read',chatId);
+        const {cursors={},...page}=result;result=page;
         if(!cursor){
           const unique=new Map(result.messages.map(m=>[m.id,m]));
           for(const message of inboxMessages(this.store,this.vault,id,chatId,limit))if(!unique.has(message.id))unique.set(message.id,message);
-          result.messages=[...unique.values()].sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp))).slice(-limit);
+          const merged=[...unique.values()].sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp)));
+          // Messages captured during the read can push upstream ones off the page, so page back from the oldest
+          // upstream message kept. If they would fill the page, leave them to the next read instead of a gap.
+          const newest=merged.findLastIndex(m=>cursors[m.id]),end=newest<0||merged.length-newest<=limit?merged.length:newest+1;
+          result.messages=merged.slice(Math.max(0,end-limit),end);
+          const oldest=result.messages.find(m=>cursors[m.id]);if(oldest)result.cursor=cursors[oldest.id];
         }
         const names=cachedNames(this.store,this.vault,id);
         result.messages=result.messages.map(m=>enrich({...m},chat.kind,names));

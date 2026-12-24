@@ -178,7 +178,7 @@ function renderAccounts(){
   $('#account-list').innerHTML=state.accounts.length?state.accounts.map(a=>`<button class="account-item ${selectedAccount===a.id?'selected':''}" data-account="${escape(a.id)}">${avatar(accountName(a),a.id,'',`<span class="presence ${presence(a)}"></span>`)}<span class="account-info"><strong>${escape(accountName(a))}</strong><small>${a.kind==='demo'?'沙盒':escape(accountStatus(a))} · AI ${a.designatedChats}</small></span></button>`).join(''):'<p class="pane-empty">尚無帳號</p>';
   document.querySelectorAll('[data-account]').forEach(e=>e.addEventListener('click',()=>action(async()=>{selectedAccount=e.dataset.account;selectedChat=null;sendAttempt=null;await loadChats();renderAccounts();})));
   }
-  if(selectedAccount){const a=state.accounts.find(a=>a.id===selectedAccount);if(a){const el=$('#selected-status');if(el)el.innerHTML=statusBadge(a);renderAccountHealth(a);renderDiscoveryNotice(a);renderAutoMonitorSetting(a);}}
+  if(selectedAccount){const a=state.accounts.find(a=>a.id===selectedAccount);if(a){const el=$('#selected-status');if(el)el.innerHTML=statusBadge(a);renderAccountHealth(a);renderDiscoveryNotice(a);renderAutoMonitorSetting(a);renderOpenchatHistorySetting(a);}}
 }
 function renderDiscoveryNotice(account){
   const el=$('#discovery-notice');if(!el)return;
@@ -220,6 +220,10 @@ function renderAccountPane(){
   $('#add-chat').addEventListener('click',()=>$('#chat-dialog').showModal());
   $('#chat-search').addEventListener('input',event=>{chatSearch=event.target.value;renderChatList();});
   renderChatList();
+}
+// Disabled only while this tab saves; otherwise follow a change made elsewhere.
+function renderOpenchatHistorySetting(a){
+  const toggle=$('#account-openchat-history');if(toggle&&!toggle.disabled)toggle.checked=a.openchatHistory===true;
 }
 function renderAutoMonitorSetting(a){
   const toggle=$('#account-auto-monitor');if(!toggle||!a)return;

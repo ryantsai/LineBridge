@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
 import {LineDriver} from '../server/drivers.mjs';
 import {Store} from '../server/store.mjs';
 import {Vault} from '../server/vault.mjs';
@@ -31,6 +33,22 @@ test('an OpenChat read returns the newest messages and pages to older ones witho
 test('an older page without messages keeps a cursor so paging can continue',async t=>{
   const {d}=driver(t,()=>({events:[mark(1)],syncToken:'older'}));
   assert.deepEqual(await d.read(room,30,'at-9').then(r=>[r.messages,r.cursor]),[[],'older']);
+});
+
+test('messages captured while a history page loads never push older messages out of reach of its cursor',async t=>{
+  const chat='m'+'1'.repeat(32);
+  for(const captured of [1,2,5]){
+    const all=[1,2,3,4,5,6].map(event),{d}=driver(t,({syncToken,limit})=>{
+      if(!syncToken)return {events:all,syncToken:'latest'};
+      const end=all.findIndex(e=>e.syncToken===syncToken);return {events:all.slice(Math.max(0,end-limit),end),syncToken:'unused'};
+    });
+    const store=new Store(':memory:'),upstream={ready:false,async login(){this.ready=true;},async profile(){return {mid:'u'+'0'.repeat(32),displayName:'Synthetic'};},stop(){this.ready=false;},
+      async read(...args){const page=await d.read(...args);if(!args[2])for(let n=7;n<7+captured;n++)hub.capture(id,chat,{id:`m${n}`,text:`text ${n}`,timestamp:new Date(1700000000000+n*1000).toISOString()});return page;}};
+    const hub=new Hub(store,new Vault(randomBytes(32),'test'),()=>upstream);t.after(()=>{hub.close();store.close();});
+    const {id}=await hub.addAccount({label:'Synthetic account',kind:'line'});await hub.connect(id);hub.addChat(id,{id:chat,name:'Open',kind:'openchat'});hub.designate(id,chat,true);store.setSetting(`monitor:${id}`,true);hub.setOpenchatHistory(id,{enabled:true});
+    const ids=[];let cursor;do{const page=await hub.read(adminActor,id,chat,2,cursor);assert.ok(page.messages.length<=2);assert.equal('cursors' in page,false);ids.unshift(...page.messages.map(m=>m.id));cursor=page.cursor;}while(cursor);
+    assert.deepEqual(ids,['m1','m2','m3','m4','m5','m6',...(captured===1?['m7']:[])],`${captured} captured`);
+  }
 });
 
 async function fixture(t){
@@ -64,4 +82,15 @@ test('OpenChat history stays off until the user opts in, without contacting LINE
   assert.deepEqual(reads,[['group',undefined],['openchat',undefined],['openchat','older']]);
   for(const input of [{},{enabled:'true'},{enabled:true,extra:1}])assert.throws(()=>hub.setOpenchatHistory(id,input));
   assert.throws(()=>hub.setOpenchatHistory('missing',{enabled:true}),{code:'account_not_found'});
+});
+
+test('a state refresh shows a history setting changed in another tab without overwriting a save in progress',async()=>{
+  const source=await readFile(new URL('../public/app.js',import.meta.url),'utf8'),cut=(from,to)=>{const start=source.indexOf(from),end=source.indexOf(to,start);assert.ok(start>=0&&end>start);return source.slice(start,end);};
+  const nodes={'#account-count':{},'#account-list':{},'#account-openchat-history':{checked:false,disabled:false}},toggle=nodes['#account-openchat-history'],account={id:'a',kind:'line',openchatHistory:true},noop=()=>{};
+  const context=vm.createContext({state:{accounts:[account]},selectedAccount:'a',accountOptions:'',$:selector=>nodes[selector]??null,document:{querySelectorAll:()=>[]},escape:String,avatar:String,accountName:String,accountStatus:String,presence:String,renderAccountHealth:noop,renderDiscoveryNotice:noop,renderAutoMonitorSetting:noop});
+  vm.runInContext(cut('function renderAccounts(){','function renderDiscoveryNotice(')+cut('function renderOpenchatHistorySetting(','function renderAutoMonitorSetting('),context);
+  context.renderAccounts();assert.equal(toggle.checked,true);
+  account.openchatHistory=false;toggle.disabled=true;context.renderAccounts();assert.equal(toggle.checked,true,'A save in progress keeps the user choice');
+  toggle.disabled=false;context.renderAccounts();assert.equal(toggle.checked,false);
+  nodes['#account-openchat-history']=null;context.renderAccounts();
 });
