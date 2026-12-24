@@ -211,7 +211,7 @@ export class Hub {
     const r=this.runtime.get(id);if(r)r.monitorStreams=enabled&&account.kind==='demo'?{demo:{channel:'demo',status:'running'}}:{};
     this.store.setSetting(`monitor:${id}`,enabled);
     // false marks a start not yet confirmed; coverage begins when the receiver really starts, possibly at a later reconnect.
-    if(fresh||!enabled)this.store.setSetting(`monitorSince:${id}`,enabled?false:null);
+    if(enabled&&fresh)this.store.setSetting(`monitorSince:${id}`,false);
     this.cancelDiscovery(r);
     // Apply the preference immediately (capture obeys it), but serialize worker
     // controls so a delayed start cannot run after a newer stop. Skip controls
@@ -224,7 +224,7 @@ export class Hub {
     try{await job;}
     // Only a start refused on a live connection turns the choice off. A failed restore or a lost
     // worker keeps it, so the reconnect that follows restores monitoring.
-    catch(error){if(!restore&&!this.stopping&&this.runtime.get(id)===r&&r?.status==='connected'&&this.store.setting(`monitorRevision:${id}`,0)===revision){this.store.setSetting(`monitor:${id}`,false);this.store.setSetting(`monitorSince:${id}`,null);}throw error;}
+    catch(error){if(!restore&&!this.stopping&&this.runtime.get(id)===r&&r?.status==='connected'&&this.store.setting(`monitorRevision:${id}`,0)===revision)this.store.setSetting(`monitor:${id}`,false);throw error;}
     finally{if(this.monitorQueues.get(id)===job)this.monitorQueues.delete(id);}
     if(this.store.setting(`monitorRevision:${id}`,0)===revision)this.scheduleDiscovery(id,true);
     this.store.audit('local-admin','monitor.toggle',id,null,enabled?'enabled':'disabled');
