@@ -1,8 +1,16 @@
 # Persistent message search
 
-LineBridge stores every successfully captured message from **monitored, designated chats** in the local SQLite database. There is no count or age retention limit. Disabling monitoring stops new captures; removing a chat designation keeps its archive but immediately removes AI access to it. Removing an account deletes that account's messages and index entries.
+LineBridge stores every successfully captured message from **monitored, designated chats** in the local SQLite database. There is no count or age retention limit. Disabling monitoring stops new captures; removing a chat designation keeps its archive but immediately removes AI access to it. Removing an account deletes that account's messages and index entries. The local administrator can also [delete one chat's archive](#deleting-one-chats-archive).
+
+Account removal also overwrites the deleted ciphertext in `bridge.sqlite` and empties its WAL. This is complete only for messages archived since this behavior was added: SQLite may already have left fragments of older messages in unused space, even if they were never deleted, and removal does not find those. If another program holds the database open, the removal still succeeds, but the dashboard warns that old ciphertext may remain until that program closes and LineBridge restarts. Removal also does not clean residue from earlier deletions, copies or backups of the data directory, or `backups/before-archive-*.sqlite` snapshots. Keyed index fragments of removed messages are no longer searchable, but can remain in the index until SQLite merges its segments. Overwriting works at the database-file level; it cannot erase older blocks kept by an SSD or by filesystem snapshots.
 
 The monitor waits for the message and its index to commit before acknowledging capture or advancing the LINE checkpoint. Failed writes roll back and cause the listener to retry. Upstream account/chat/message identifiers deduplicate replayed messages. SQLite uses WAL and `synchronous=FULL`.
+
+## Deleting one chat's archive
+
+In the dashboard, open a chat under **聊天室** and choose **刪除本機封存**. It works whether or not the chat is designated or the account connected. The dialog shows the chat name and message count; confirming permanently deletes the messages counted there, while messages that arrive afterwards stay. Only a local administrator can do this: the gateway API, MCP and CLI have no delete operation. The deletion affects neither LINE nor existing backups, and the disk-residue behavior and limits described above for account removal apply here too.
+
+LineBridge keeps the account, chat and message ID of each deleted message, without its text, sender or time, so a replay, refresh or later monitoring cannot archive it again. These records are removed with the account. Reads that show live messages straight from LINE may still show a deleted message, but do not store it. Deleting changes no designation, grant, receiver cursor or send receipt, and sequence numbers are never reused; `monitor.lastSequence` is the newest remaining message, so it can decrease. The audit log records the account, chat, outcome and number deleted.
 
 ## Any language
 

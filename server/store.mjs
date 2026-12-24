@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 export class Store {
   constructor(path) {
     this.db = new DatabaseSync(path,{timeout:5000});
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;
       CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,label TEXT NOT NULL,kind TEXT NOT NULL,device TEXT NOT NULL,connected INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS secrets(account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,key TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(account_id,key));
       CREATE TABLE IF NOT EXISTS chats(account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,id TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account_id,id));
@@ -16,7 +16,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT NOT NULL UNIQUE,account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,chat_id TEXT NOT NULL,message_id TEXT NOT NULL,cipher TEXT NOT NULL,at TEXT NOT NULL,UNIQUE(account_id,chat_id,message_id));
       CREATE INDEX IF NOT EXISTS messages_chat ON messages(account_id,chat_id,seq);
       CREATE VIRTUAL TABLE IF NOT EXISTS message_search USING fts5(terms,content='',contentless_delete=1,detail=none,tokenize='ascii');
-      CREATE TRIGGER IF NOT EXISTS messages_search_delete AFTER DELETE ON messages BEGIN DELETE FROM message_search WHERE rowid=old.seq; END;`);
+      CREATE TRIGGER IF NOT EXISTS messages_search_delete AFTER DELETE ON messages BEGIN DELETE FROM message_search WHERE rowid=old.seq; END;
+      CREATE TABLE IF NOT EXISTS archive_tombstones(account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,chat_id TEXT NOT NULL,message_id TEXT NOT NULL,PRIMARY KEY(account_id,chat_id,message_id)) WITHOUT ROWID;
+      CREATE TRIGGER IF NOT EXISTS messages_tombstone BEFORE INSERT ON messages WHEN EXISTS(SELECT 1 FROM archive_tombstones WHERE account_id=new.account_id AND chat_id=new.chat_id AND message_id=new.message_id) BEGIN SELECT RAISE(IGNORE); END;`);
     if(!this.db.prepare('PRAGMA table_info(audit)').all().some(column=>column.name==='details'))this.db.exec('ALTER TABLE audit ADD COLUMN details TEXT');
     if(!this.db.prepare('PRAGMA table_info(messages)').all().some(column=>column.name==='message_time'))this.db.exec('ALTER TABLE messages ADD COLUMN message_time INTEGER');
     this.db.exec('CREATE INDEX IF NOT EXISTS messages_time ON messages(account_id,message_time,seq)');
@@ -33,7 +35,20 @@ export class Store {
     return this.account(id);
   }
   connect(id, value) { this.db.prepare('UPDATE accounts SET connected=? WHERE id=?').run(value ? 1 : 0,id); }
-  removeAccount(id) { this.db.prepare('DELETE FROM accounts WHERE id=?').run(id); }
+  // The deletion is already committed when the WAL is truncated, so a busy or failed
+  // checkpoint returns false (old ciphertext may remain on disk) instead of throwing.
+  truncateWal() { try{return this.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy===0;}catch{return false;} }
+  removeAccount(id) { this.db.prepare('DELETE FROM accounts WHERE id=?').run(id);return this.truncateWal(); }
+  archived(account,chat) { return {...this.db.prepare('SELECT COUNT(*) AS messages,COALESCE(MAX(seq),0) AS sequence FROM messages WHERE account_id=? AND chat_id=?').get(account,chat)}; }
+  // The tombstones make the messages_tombstone trigger refuse the same messages on every later insert.
+  purgeArchive(account,chat,sequence) {
+    const deleted=this.transaction(()=>{
+      this.db.prepare('INSERT OR IGNORE INTO archive_tombstones SELECT account_id,chat_id,message_id FROM messages WHERE account_id=? AND chat_id=? AND seq<=?').run(account,chat,sequence);
+      const {changes}=this.db.prepare('DELETE FROM messages WHERE account_id=? AND chat_id=? AND seq<=?').run(account,chat,sequence);
+      this.audit('local-admin','chat.archive-purge',account,chat,'ok',{deletedMessages:changes});return changes;
+    });
+    return {deleted,walCleared:this.truncateWal()};
+  }
   secret(id,key) { return this.db.prepare('SELECT value FROM secrets WHERE account_id=? AND key=?').get(id,key)?.value; }
   secrets(id) { return this.db.prepare('SELECT key,value FROM secrets WHERE account_id=?').all(id); }
   putSecret(id,key,value) { this.db.prepare('INSERT INTO secrets VALUES(?,?,?) ON CONFLICT(account_id,key) DO UPDATE SET value=excluded.value').run(id,key,value); }

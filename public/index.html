@@ -338,6 +338,15 @@
     </form>
   </dialog>
 
+  <dialog id="purge-dialog" aria-labelledby="purge-dialog-title" aria-describedby="purge-target purge-note">
+    <form id="purge-form">
+      <div class="dialog-head"><h2 id="purge-dialog-title">刪除本機封存</h2><button type="button" class="icon-btn" data-close="purge-dialog" data-icon="x" aria-label="關閉"></button></div>
+      <p id="purge-target"></p>
+      <p class="note warn" id="purge-note" data-icon="alert">刪除後無法復原。只會刪除這台電腦的封存，不會刪除 LINE 上的訊息，也不包含既有備份。這些訊息之後不會再次封存，但 LINE 仍提供的近期訊息可能繼續顯示。</p>
+      <button class="btn danger full" type="submit">刪除本機封存</button>
+    </form>
+  </dialog>
+
   <dialog id="provider-secret-dialog" aria-labelledby="provider-secret-title">
     <div class="dialog-head"><h2 id="provider-secret-title">Cloudflare 服務憑證</h2><button type="button" class="icon-btn" id="close-provider-secret" data-icon="x" aria-label="關閉"></button></div>
     <p class="note warn" data-icon="alert">只交給信任的 AI；另需 LineBridge AI 權杖。</p>

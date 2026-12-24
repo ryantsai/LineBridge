@@ -220,6 +220,7 @@ test('dashboard combined setup enrolls privately; local profiles reject browsers
   const allowed=await (await fetch(`${base}/api/v1/accounts/${a.id}/chats`,{headers:currentAuthorization})).json();assert.ok(allowed.some(chat=>chat.id==='http-future-room'));
   await fetch(route,{method:'DELETE',headers});assert.equal(items.size,0);
   assert.equal((await fetch(route,{method:'PATCH',headers,body:policy})).status,409);
+  const removal=await fetch(`${local}/admin/accounts/${a.id}`,{method:'DELETE',headers});assert.equal(removal.status,200);assert.deepEqual(await removal.json(),{ok:true,walCleared:true});assert.equal(store.account(a.id),undefined);
 });
 
 test('the status probe reports service identity without the protected store, tunnel checks or debug records',async t=>{

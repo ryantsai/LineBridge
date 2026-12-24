@@ -108,7 +108,9 @@ Limits and gaps:
   `media_unavailable`; network errors remain sanitized upstream errors.
 - No server media cache/disk files, arbitrary URL proxy, automatic retry or
   pagination. Bytes live for the request; descriptors use existing encrypted
-  archive retention (until account removal).
+  archive retention (until the user
+  [deletes that chat's archive](SEARCH.md#deleting-one-chats-archive) or removes
+  the account).
 
 Example `flex.json`:
 
