@@ -67,7 +67,7 @@ export class Hub {
     initializeSearch(store,vault);
     this.worker=new ProtocolWorker(store,vault,(id,chat,message)=>this.capture(id,chat,message));
     this.driverFactory=driverFactory ?? ((a,s,e)=>a.kind==='demo' ? new DemoDriver() : this.worker.driver(a,e));
-    this.runtime=new Map();this.queues=new Map();this.monitorQueues=new Map();this.rates=new Map();this.stopping=false;
+    this.runtime=new Map();this.queues=new Map();this.retentionChanges=new Map();this.monitorQueues=new Map();this.rates=new Map();this.stopping=false;
     // The gateway sets the live authentication mode; jitter spreads reconnect retries.
     this.authentication=()=>'token';this.jitter=()=>0.8+0.4*Math.random();
   }
@@ -144,7 +144,7 @@ export class Hub {
   }
   async initialize() {
     // Reconnecting can take long, and clean-up covers disconnected accounts, so it does not wait for it.
-    if(!this.stopping){this.retentionTimer=setInterval(()=>{void this.cleanExpired()?.catch(()=>{});},RETENTION_CLEANUP_INTERVAL_MS);this.retentionTimer.unref();}
+    if(!this.stopping){this.retentionTimer=setInterval(()=>quietly(()=>{this.cleanExpired()?.catch(()=>{});}),RETENTION_CLEANUP_INTERVAL_MS);this.retentionTimer.unref();}
     await Promise.allSettled(this.store.accounts().filter(a=>a.connected || a.kind==='demo').map(a=>this.connect(a.id,false)));
     if(this.stopping)return;
     this.timer=setInterval(()=>{void this.healthcheck();},ACCOUNT_CHECK_INTERVAL_MS);this.timer.unref();
@@ -369,11 +369,11 @@ export class Hub {
         const age=Date.parse(retentionCutoff(days))-Date.parse(preview.before),found=this.store.expired(id,preview.before,preview.sequence);
         if(!(age>=0&&age<=RETENTION_PREVIEW_MAX_AGE_MS)||found.messages!==preview.messages||found.sequence!==preview.sequence)changed();
       }
-      if(days!==current){this.store.setSetting(`archiveRetentionDays:${id}`,days);this.store.audit('local-admin','account.archive-retention',id,null,'ok',{retentionDays:days});}
+      if(days!==current){this.retentionChanges.set(id,(this.retentionChanges.get(id)??0)+1);this.store.setSetting(`archiveRetentionDays:${id}`,days);this.store.audit('local-admin','account.archive-retention',id,null,'ok',{retentionDays:days});}
       return stricter;
     });
     if(!stricter)return {accountId:id,retentionDays:days,deleted:0,complete:true,walCleared:true};
-    const result=await this.cleanupQueue(()=>this.expire(id,days,'local-admin',preview.before,preview.sequence));
+    const change=this.retentionChanges.get(id),result=await this.cleanupQueue(()=>this.expire(id,days,change,'local-admin',preview.before,preview.sequence));
     return {accountId:id,retentionDays:days,...result,walCleared:this.store.truncateWal()};
   }
   // One clean-up at a time; drain() waits for the last one.
@@ -384,23 +384,23 @@ export class Hub {
   cleanExpired() {
     if(this.stopping||this.retentionJob)return;
     // A limit confirmed from now on belongs to its own queued clean-up.
-    const limits=this.store.accounts().map(a=>[a.id,retentionDays(this.store,a.id)]);
+    const limits=this.store.accounts().map(a=>[a.id,retentionDays(this.store,a.id),this.retentionChanges.get(a.id)]);
     return this.cleanupQueue(async()=>{
       let limited=false;
-      for(const [id,days] of limits){
+      for(const [id,days,change] of limits){
         if(this.stopping)return;
         if(!days)continue;
-        limited=true;await this.expire(id,days,'system',retentionCutoff(days),Number.MAX_SAFE_INTEGER);
+        limited=true;await this.expire(id,days,change,'system',retentionCutoff(days),Number.MAX_SAFE_INTEGER);
       }
       if(limited&&!this.stopping)this.store.withoutWaiting(()=>this.store.truncateWal());
     });
   }
-  // After every pause the store may be closing or the limit changed: either ends this run.
-  async expire(id,days,actor,before,sequence) {
+  // After every pause the store may be closing or the limit changed, even away and back: either ends this run.
+  async expire(id,days,change,actor,before,sequence) {
     const write=job=>actor==='system'?this.store.withoutWaiting(job):job();let run={deleted:0};
     try{
       do{
-        if(this.stopping||retentionDays(this.store,id)!==days)return {deleted:run.deleted,complete:false};
+        if(this.stopping||this.retentionChanges.get(id)!==change||retentionDays(this.store,id)!==days)return {deleted:run.deleted,complete:false};
         run=write(()=>this.store.purgeExpired(id,before,sequence,RETENTION_BATCH,actor,run));
         if(run.changes)await pause(RETENTION_PAUSE_MS);
       }while(run.changes===RETENTION_BATCH);

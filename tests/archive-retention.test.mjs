@@ -126,6 +126,23 @@ test('a running clean-up leaves a limit confirmed meanwhile to its own confirmed
   assert.deepEqual(audits('archive.retention-cleanup').filter(row=>row.account_id===later).map(row=>row.actor),['local-admin']);
 });
 
+test('a limit changed away and back during a clean-up is a new limit',async t=>{
+  for(const away of [0,60]){
+    const {store,hub,account,add,at,ids,audits,set}=await setup(t);await account();await account();const [busy,later]=store.accounts().map(a=>a.id);
+    for(const id of [busy,later]){set(id,30);for(let i=0;i<150;i++)add(id,`old-${i}`,50);}
+    const running=hub.cleanExpired();await until(()=>ids(busy).length<150);await hub.setRetention(later,{retentionDays:away});
+    const saving=hub.setRetention(later,{retentionDays:30,...confirmation(hub.retentionPreview(later,30))});add(later,'unseen');at(later,'unseen',new Date(Date.now()-40*DAY).toISOString());
+    assert.equal((await saving).deleted,150);await running;assert.deepEqual(ids(later),['unseen']);
+    assert.deepEqual(audits('archive.retention-cleanup').filter(row=>row.account_id===later).map(row=>row.actor),['local-admin']);
+  }
+});
+
+test('an hourly run that cannot read the accounts never stops the service',async t=>{
+  const {store,hub,account,add,ids,set}=await setup(t),id=await account();add(id,'old',50);set(id,30);const tick=await started(t,hub),accounts=store.accounts;
+  store.accounts=()=>{throw Error('synthetic disk error');};assert.doesNotThrow(()=>tick(HOUR));
+  store.accounts=accounts;tick(HOUR);await until(()=>!ids(id).length);
+});
+
 test('the background clean-up never waits for another program holding the database',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'linebridge-retention-')),path=join(dir,'test.sqlite');
   const store=new Store(path),hub=new Hub(store,new Vault(randomBytes(32),'test')),other=new DatabaseSync(path);
