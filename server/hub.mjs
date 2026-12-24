@@ -24,6 +24,11 @@ const tokenInput=z.object({name:z.string().trim().min(1).max(80),days:z.number()
 const tokenScopeInput=z.object({grants:z.array(z.object(grantFields).strict()).min(1).max(30),currentGrants:z.array(z.object({accountId:z.string(),read:z.boolean(),send:z.boolean(),chatIds:z.array(z.string()).max(1000).optional(),sendChatIds:z.array(z.string()).max(1000).optional(),localOnly:z.boolean().optional()}).strict()).max(30),sendFollowsRead:z.array(z.string()).max(30).optional(),confirmed:z.literal(true)}).strict();
 // Order-insensitive identity of a grant list; an omitted chatIds or sendChatIds differs from any list.
 const grantKey=grants=>JSON.stringify(grants.map(g=>[g.accountId,g.read,g.send,g.chatIds?[...g.chatIds].sort():null,g.sendChatIds?[...g.sendChatIds].sort():null,g.localOnly===true]).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0));
+// Without a permission, a chat is covered only if the grant can read it or send to it.
+function grantCovers(g,chatId,permission){
+  const sends=g.send&&(!g.sendChatIds||g.sendChatIds.includes(chatId));
+  return (!g.chatIds||g.chatIds.includes(chatId))&&!!(permission==='send'?sends:permission==='read'?g.read:g.read||sends);
+}
 export function checkSendScope(g){
   if(!g.sendChatIds)return;
   if(!g.send)fail(400,'send_scope_without_send','Turn on send before choosing sendChatIds.');
@@ -134,7 +139,7 @@ export class Hub {
       return chat;
     }
   }
-  chatAllowed(actor,id,chatId,permission) {const grant=actor.grants?.find(g=>g.accountId===id);return !!actor.admin||!!grant&&(!grant.chatIds||grant.chatIds.includes(chatId))&&(permission!=='send'||!grant.sendChatIds||grant.sendChatIds.includes(chatId));}
+  chatAllowed(actor,id,chatId,permission) {const grant=actor.grants?.find(g=>g.accountId===id);return !!actor.admin||!!grant&&grantCovers(grant,chatId,permission);}
   // A gateway request is metered once on arrival (weight = MCP messages); its hub
   // reads then skip read metering. Sends always spend the separate send budget.
   limit(actor,send=false,weight=1) {
@@ -294,7 +299,7 @@ export class Hub {
   designationConflict(id,chatId,tokenId,local=this.authentication()==='local'){
     if(local){const access=this.localAccess(id);if(access.read||access.send)return {code:'local_access_conflict',message:'Token-free local access would also gain this chat. Use token authentication before adding it to the managed profile.'};}
     const active=t=>t.id!==tokenId&&!t.revoked&&Date.parse(t.expires_at)>Date.now();
-    if(this.store.tokens().some(t=>active(t)&&t.grants.some(g=>g.accountId===id&&(g.read||g.send)&&(!g.chatIds||g.chatIds.includes(chatId)))))return {code:'manual_grant_conflict',message:'Another client would also gain access to this chat. Under AI access, edit that token’s scope to selected chats, then try again. No grants were changed.'};
+    if(this.store.tokens().some(t=>active(t)&&t.grants.some(g=>g.accountId===id&&grantCovers(g,chatId))))return {code:'manual_grant_conflict',message:'Another client would also gain access to this chat. Under AI access, edit that token’s scope to selected chats, then try again. No grants were changed.'};
     return null;
   }
   async serialized(id,job) {

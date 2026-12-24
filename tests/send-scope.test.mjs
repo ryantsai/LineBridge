@@ -113,6 +113,22 @@ test('a large sending scope stays editable through the dashboard API',async t=>{
   assert.equal((await fetch(`${base}/admin/accounts`,{method:'POST',headers,body:JSON.stringify({label:'x'.repeat(40000)})})).status,413);
 });
 
+test('a send-only token has no access at all to a chat outside sendChatIds',async t=>{
+  const f=await fixture(t),only=extra=>({read:false,...extra});f.hub.setLocalAccess(f.id,{read:false,send:false});
+  const token=f.create(only({chatIds:[G,O]})),actor=f.actor(token),receipt=(chat,text='sent',key='send-only-001')=>f.hub.sendReceipt(actor,f.id,chat,text,key).state;
+  await f.hub.send(actor,f.id,G,'sent','send-only-001');const sent=receipt(G);assert.notEqual(sent,'not_found');
+  f.update(token,only({chatIds:[G,O],sendChatIds:[O]}));
+  for(const kind of [['sent','send-only-001'],['other','send-only-002'],[flex,'send-only-003','flex']])assert.throws(()=>f.hub.sendReceipt(actor,f.id,G,...kind),{status:403,code:'scope_denied'});
+  assert.equal(receipt(O,'other','send-only-002'),'not_found');
+  // Reading the chat is enough to look up an earlier send there.
+  f.update(token,{chatIds:[G,O],sendChatIds:[O]});assert.equal(receipt(G),sent);
+  // A chat this token can neither read nor send to is not shared with it.
+  const conflict=chat=>f.hub.designationConflict(f.id,chat)?.code??null;
+  for(const chatIds of [{chatIds:[G,O]},{}]){f.update(token,only({...chatIds,sendChatIds:[O]}));assert.deepEqual([conflict(G),conflict(O)],[null,'manual_grant_conflict']);}
+  f.update(token,{sendChatIds:[O]});assert.equal(conflict(G),'manual_grant_conflict');
+  f.update(token,only({}),{sendFollowsRead:[f.id]});assert.equal(conflict(G),'manual_grant_conflict');
+});
+
 test('automatic chat adding never adds a chat to the sending scope',async t=>{
   const f=await fixture(t),token=f.create({chatIds:[G],sendChatIds:[G]});
   f.store.setSetting(`monitor:${f.id}`,true);f.store.setSetting(`localSetup:${f.id}`,{phase:'enabled',autoMonitorNewChats:true,tokenId:token.id,chatIds:[G]});
