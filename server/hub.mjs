@@ -79,7 +79,7 @@ export class Hub {
     const r=this.runtime.get(account.id);
     return {id:account.id,label:account.label,kind:account.kind,device:account.device,status:r?.status ?? (account.connected ? 'reconnecting' : 'disconnected'),
       profile:r?.profile ?? null,lastChecked:r?.lastChecked ?? null,lastActivity:r?.lastActivity ?? null,error:r?.error ?? null,accountHealth:r?.accountHealth ?? null,
-      canResume:account.kind==='demo'||!!this.store.secret(account.id,'bridge.authToken'),designatedChats:this.store.chats(account.id).filter(c=>c.enabled&&(!chatIds||chatIds.includes(c.id))).length,openchat:'experimental',monitor:monitorStatus(this.store,account.id,r?.monitorStreams,r?.status??'disconnected',chatIds)};
+      canResume:account.kind==='demo'||!!this.store.secret(account.id,'bridge.authToken'),designatedChats:this.store.chats(account.id).filter(c=>c.enabled&&(!chatIds||chatIds.includes(c.id))).length,openchat:'experimental',openchatHistory:this.openchatHistory(account.id),monitor:monitorStatus(this.store,account.id,r?.monitorStreams,r?.status??'disconnected',chatIds)};
   }
   accounts(actor) {
     const active=this.actor(actor);
@@ -94,6 +94,12 @@ export class Hub {
   setLocalAccess(id,input) {
     const access=localAccessInput.parse(input);this.record(id);this.store.setSetting(`localAccess:${id}`,access);
     this.store.audit('local-admin','local-access.update',id,null,'ok');return access;
+  }
+  // Off by default, like the receiver, which archives only messages sent after monitoring starts.
+  openchatHistory(id) {return this.store.setting(`openchatHistory:${id}`,false)===true;}
+  setOpenchatHistory(id,input) {
+    const {enabled}=z.object({enabled:z.boolean()}).strict().parse(input);this.record(id);this.store.setSetting(`openchatHistory:${id}`,enabled);
+    this.store.audit('local-admin','openchat-history.update',id,null,enabled?'enabled':'disabled');return {enabled};
   }
   localGrants() {
     return this.store.accounts().filter(a=>this.store.chats(a.id).some(c=>c.enabled)).map(a=>({accountId:a.id,...this.localAccess(a.id)})).filter(g=>g.read||g.send);
@@ -357,21 +363,28 @@ export class Hub {
     if(cursor && (typeof cursor!=='string'||cursor.length>4096))fail(400,'invalid_cursor','Invalid cursor.');
     return this.serialized(id,async()=>{
       const chat=this.authorize(actor,id,'read',chatId);
-      const driver=this.driver(id);
+      const driver=this.driver(id),historyOff=chat.kind==='openchat'&&this.record(id).kind==='line'&&!this.openchatHistory(id);
+      if(historyOff&&(fresh||cursor))fail(409,'openchat_history_off','Reading OpenChat history from LINE is turned off for this account. The user can turn it on in the dashboard.');
       const startedAt=Date.now();
       try {
         let result;
-        try{result=await driver.read(chat,limit,cursor);}catch(error){
+        try{result=historyOff?{messages:[],cursor:null,coverage:'Captured messages only; OpenChat history reading is off.'}:await driver.read(chat,limit,cursor);}catch(error){
           this.authorize(actor,id,'read',chatId);
           // A cursor page has no local equivalent: an empty fallback would look like the end of history.
           if(fresh||cursor||!inboxMessages(this.store,this.vault,id,chatId,limit).length)throw asHubError(error);
           result={messages:[],cursor:null,coverage:'Encrypted local inbox; upstream history is currently unavailable.',upstreamError:publicError(error).code};
         }
         this.authorize(actor,id,'read',chatId);
+        const {cursors={},...page}=result;result=page;
         if(!cursor){
-          const unique=new Map(result.messages.map(m=>[m.id,m]));
-          for(const message of inboxMessages(this.store,this.vault,id,chatId,limit))if(!unique.has(message.id))unique.set(message.id,message);
-          result.messages=[...unique.values()].sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp))).slice(-limit);
+          const upstream=new Set(result.messages.map(m=>m.id)),local=inboxMessages(this.store,this.vault,id,chatId,limit).filter(m=>!upstream.has(m.id));
+          // On equal timestamps the archived copy goes first, so trimming drops it before an upstream message.
+          const merged=[...local,...result.messages].sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp)));
+          // Messages captured during the read can push upstream ones off the page, so page back from the oldest
+          // upstream message kept. If they would fill the page, leave them to the next read instead of a gap.
+          const newest=Object.keys(cursors).length?merged.findLastIndex(m=>upstream.has(m.id)):-1,end=newest<0||merged.length-newest<=limit?merged.length:newest+1;
+          result.messages=merged.slice(Math.max(0,end-limit),end);
+          const oldest=result.messages.find(m=>cursors[m.id]);if(oldest)result.cursor=cursors[oldest.id];
         }
         const names=cachedNames(this.store,this.vault,id);
         result.messages=result.messages.map(m=>enrich({...m},chat.kind,names));

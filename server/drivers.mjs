@@ -180,8 +180,12 @@ export class LineDriver {
   }
   async read(chat,limit,cursor) {
     if(chat.kind==='openchat') {
-      const response=await this.client.square.fetchSquareChatEvents({squareChatMid:chat.id,limit,direction:'BACKWARD',...(cursor ? {syncToken:cursor} : {})});
-      return {messages:await this.resolveMessageNames(chat,squareMessages(response).slice(-limit)),cursor:response.syncToken ?? null,coverage:'A bounded page of OpenChat events; media content is not downloaded.'};
+      // LINE answers BACKWARD without a token with an empty page. A FORWARD start returns
+      // the latest window, and the token of its oldest message then pages BACKWARD.
+      const response=await this.client.square.fetchSquareChatEvents({squareChatMid:chat.id,...(cursor ? {limit,direction:'BACKWARD',syncToken:cursor} : {limit:100,direction:'FORWARD'})});
+      const messages=squareMessages(response).slice(-limit),events=response.events ?? [];
+      const cursors=Object.fromEntries(events.flatMap(event=>{const id=squareMessages({events:[event]})[0]?.id;return id&&event.syncToken?[[id,event.syncToken]]:[];}).reverse());
+      return {messages:await this.resolveMessageNames(chat,messages),cursors,cursor:cursors[messages[0]?.id] ?? (events.length ? response.syncToken ?? null : null),coverage:'A bounded page of OpenChat events; media content is not downloaded.'};
     }
     if(cursor) fail(400,'cursor_unsupported','Personal chats support recent messages only in this version.');
     // v0.1.3 lacks the convenience wrapper. These field IDs match the LINE Talk RPC.

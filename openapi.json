@@ -1763,7 +1763,7 @@
       "get": {
         "operationId": "readMessages",
         "summary": "Read recent messages without sending a read receipt",
-        "description": "Immediately attempts an upstream read, independently of the automatic refresh interval. With fresh=true, upstream failures return an error instead of a cached-only fallback. Requires read permission and a designated chat; does not start monitoring or reset its cursor. FLEX and RICH cards put their alt text and display text in text, with a card object (kind, altText, textSource, unavailableReason); card images, layout and links are never fetched.",
+        "description": "Immediately attempts an upstream read, independently of the automatic refresh interval. With fresh=true, upstream failures return an error instead of a cached-only fallback. When the account reports openchatHistory: false, OpenChat reads return captured messages only, and fresh=true or a cursor returns openchat_history_off. Requires read permission and a designated chat; does not start monitoring or reset its cursor. FLEX and RICH cards put their alt text and display text in text, with a card object (kind, altText, textSource, unavailableReason); card images, layout and links are never fetched.",
         "parameters": [
           {
             "name": "id",
@@ -1798,7 +1798,7 @@
               "type": "string",
               "maxLength": 4096
             },
-            "description": "OpenChat sync cursor only."
+            "description": "OpenChat only: the returned cursor, which pages to older messages."
           },
           {
             "name": "fresh",
