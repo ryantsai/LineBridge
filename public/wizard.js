@@ -87,6 +87,7 @@ export function createWizard(ctx){
     }
     const setup=a.localSetup??{phase:'not_enabled'},selected=rooms.filter(c=>chosen.has(c.id)),saved=new Set(setup.chatIds??[]);
     lastScope=setupSignature(setup);
+    if(setup.grantActive)allowSend=setup.permissions?.send!==false;
     const active=setup.grantActive===true,hasSetup=!['not_enabled','revoked'].includes(setup.phase);
     const unchanged=chosen.size===saved.size&&[...saved].every(id=>chosen.has(id))&&autoMonitorNewChats===(setup.autoMonitorNewChats===true);
     // An active profile is updated in place: same profile and bearer, no new credential.

@@ -48,6 +48,9 @@ test('chat toggles and scope updates work for a read-only profile without granti
   let message;const respond=async()=>new Response(JSON.stringify(f.preview('demo-group')),{headers:{'Content-Type':'application/json'}});
   await toggleChatAccess({accountId:f.id,chatId:'demo-group',enabled:true,fetcher:respond,confirm:text=>{message=text;return false;}});
   assert.match(message,/允許本機 AI 讀取？/);assert.doesNotMatch(message,/傳送/);
+  f.store.revoke(record.tokenId);assert.equal(f.preview('demo-group').managed,false);
+  await toggleChatAccess({accountId:f.id,chatId:'demo-group',enabled:false,fetcher:respond,confirm:text=>{message=text;return false;}});
+  assert.match(message,/移除此聊天的本機 AI 存取權限？/);assert.doesNotMatch(message,/讀取|傳送/);
 });
 
 test('missing, revoked, expired, malformed and locked profiles never gain access; OFF still denies access',async t=>{
