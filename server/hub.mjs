@@ -21,7 +21,7 @@ const scopeChatIds=z.array(z.string().min(1).max(150)).min(1).max(MAX_SCOPE_CHAT
 // Omitted sendChatIds follows the read scope; a stored empty list means no chat may be sent to.
 const grantFields={accountId:z.string().min(1),read:z.boolean(),send:z.boolean(),chatIds:scopeChatIds,sendChatIds:scopeChatIds};
 const tokenInput=z.object({name:z.string().trim().min(1).max(80),days:z.number().int().min(1).max(90).default(7),grants:z.array(z.object({...grantFields,localOnly:z.literal(true).optional()}).strict()).min(1).max(30)}).strict();
-const tokenScopeInput=z.object({grants:z.array(z.object(grantFields).strict()).min(1).max(30),currentGrants:z.array(z.object({accountId:z.string(),read:z.boolean(),send:z.boolean(),chatIds:z.array(z.string()).max(1000).optional(),sendChatIds:z.array(z.string()).max(1000).optional(),localOnly:z.boolean().optional()}).strict()).max(30),confirmed:z.literal(true)}).strict();
+const tokenScopeInput=z.object({grants:z.array(z.object(grantFields).strict()).min(1).max(30),currentGrants:z.array(z.object({accountId:z.string(),read:z.boolean(),send:z.boolean(),chatIds:z.array(z.string()).max(1000).optional(),sendChatIds:z.array(z.string()).max(1000).optional(),localOnly:z.boolean().optional()}).strict()).max(30),sendFollowsRead:z.array(z.string()).max(30).optional(),confirmed:z.literal(true)}).strict();
 // Order-insensitive identity of a grant list; an omitted chatIds or sendChatIds differs from any list.
 const grantKey=grants=>JSON.stringify(grants.map(g=>[g.accountId,g.read,g.send,g.chatIds?[...g.chatIds].sort():null,g.sendChatIds?[...g.sendChatIds].sort():null,g.localOnly===true]).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0));
 function checkSendScope(g){
@@ -510,6 +510,8 @@ export class Hub {
         if(g.chatIds&&new Set(g.chatIds).size!==g.chatIds.length)fail(400,'duplicate_chat','Choose each chat once.');
         checkSendScope(g);
         const previous=token.grants.find(p=>p.accountId===g.accountId);
+        // A client that predates sendChatIds omits it, which must not silently widen sending.
+        if(g.send&&!g.sendChatIds&&previous?.sendChatIds&&!data.sendFollowsRead?.includes(g.accountId))fail(409,'send_scope_omitted','This token limits which chats it can send to and this update omits that list. Reload the dashboard, or resubmit sendChatIds. To make sending follow the read scope, list the account in sendFollowsRead.');
         for(const [chatIds,listed] of [[g.chatIds,previous?.chatIds],[g.sendChatIds,previous?.sendChatIds??previous?.chatIds]])for(const chatId of chatIds??[]){
           const chat=this.store.chat(g.accountId,chatId);
           if(!chat)fail(404,'chat_not_found','Refresh the chat list and try again.');

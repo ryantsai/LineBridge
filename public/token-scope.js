@@ -46,5 +46,7 @@ export async function saveTokenScope({token,grants,names,request,confirm=message
   if(!summary.changed)return {unchanged:true};
   const message=`${summary.widens?'擴大':'變更'}權杖「${token.name}」的授權範圍？\n\n${summary.lines.join('\n')}\n\n只會變更這把權杖，其他權杖與本機 AI 不受影響。使用此權杖的用戶端會立即套用新範圍，不需更換權杖或修改設定。`;
   if(!await confirm(message))return {cancelled:true};
-  return {saved:true,token:await request(`/tokens/${encodeURIComponent(token.id)}/grants`,{method:'PUT',body:JSON.stringify({grants,currentGrants:token.grants,confirmed:true})})};
+  // The server refuses to drop a stored sendChatIds unless the update says so.
+  const follows=grants.filter(g=>g.send&&!g.sendChatIds&&token.grants.some(p=>p.accountId===g.accountId&&p.sendChatIds)).map(g=>g.accountId);
+  return {saved:true,token:await request(`/tokens/${encodeURIComponent(token.id)}/grants`,{method:'PUT',body:JSON.stringify({grants,currentGrants:token.grants,...(follows.length?{sendFollowsRead:follows}:{}),confirmed:true})})};
 }

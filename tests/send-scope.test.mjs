@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
+import {createServer} from 'node:net';
+import {resolve} from 'node:path';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
 import {Store} from '../server/store.mjs';
 import {Vault} from '../server/vault.mjs';
 import {Hub} from '../server/hub.mjs';
+import {createApps} from '../server/app.mjs';
 import {createMcp} from '../server/mcp.mjs';
-import {scopeText,scopeChanges} from '../public/token-scope.js';
+import {scopeText,scopeChanges,saveTokenScope} from '../public/token-scope.js';
 
 const G='demo-group',O='demo-openchat';
 const flex={altText:'Synthetic',acknowledgeTransportSecurity:true,contents:{type:'bubble',body:{type:'box',layout:'vertical',contents:[{type:'text',text:'Synthetic'}]}}};
@@ -80,7 +83,34 @@ test('createToken and updateTokenScope reject a malformed or stale sending scope
   f.hub.designate(f.id,G,false);f.hub.designate(f.id,O,false);
   assert.throws(()=>f.update(token,{chatIds:[G,O],sendChatIds:[G,O]}),{status:409,code:'chat_not_designated'});
   f.update(token,{sendChatIds:[O]});assert.throws(()=>f.update(token,{sendChatIds:[G]}),{code:'chat_not_designated'});
-  f.update(token,{});f.update(token,{sendChatIds:[G]});assert.deepEqual(f.store.token(token.id).grants,[f.grant({sendChatIds:[G]})]);
+  f.update(token,{},{sendFollowsRead:[f.id]});f.update(token,{sendChatIds:[G]});assert.deepEqual(f.store.token(token.id).grants,[f.grant({sendChatIds:[G]})]);
+});
+
+test('an update that omits a stored sendChatIds is refused unless it says sending follows reading',async t=>{
+  const f=await fixture(t),token=f.create({chatIds:[G,O],sendChatIds:[O]}),stored=()=>f.store.token(token.id).grants,before=stored();
+  // A dashboard page from before sendChatIds echoes it in currentGrants but omits it from grants.
+  for(const options of [{},{sendFollowsRead:[]},{sendFollowsRead:['other']}])for(const extra of [{},{chatIds:[G]},{chatIds:[G,O],read:false}])
+    assert.throws(()=>f.update(token,extra,options),{status:409,code:'send_scope_omitted'});
+  assert.throws(()=>f.update(token,{},{sendFollowsRead:true}),{name:'ZodError'});
+  assert.deepEqual(stored(),before);await assert.rejects(f.hub.send(f.actor(token),f.id,G,'blocked','send-omit-001'),{code:'scope_denied'});
+  f.store.setTokenGrants(token.id,[f.grant({sendChatIds:[]})]);assert.throws(()=>f.update(token,{}),{code:'send_scope_omitted'});
+  f.update(token,{send:false});f.update(token,{});f.update(token,{sendChatIds:[O]});
+  // The dashboard states the reviewed return to the read scope, and only then.
+  const save=async grants=>{let body;await saveTokenScope({token:{...token,grants:stored()},grants,confirm:()=>true,request:async(_path,options)=>{body=JSON.parse(options.body);return f.hub.updateTokenScope(token.id,body);}});return body;};
+  assert.deepEqual((await save([f.grant()])).sendFollowsRead,[f.id]);assert.deepEqual(stored(),[f.grant()]);await f.hub.send(f.actor(token),f.id,G,'allowed','send-omit-002');
+  for(const extra of [{chatIds:[G,O]},{chatIds:[G,O],sendChatIds:[O]},{send:false}])assert.equal('sendFollowsRead' in await save([f.grant(extra)]),false);
+});
+
+test('a large sending scope stays editable through the dashboard API',async t=>{
+  const probe=createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));
+  const f=await fixture(t),server=createApps({hub:f.hub,tunnels:{config:()=>({provider:'local'})},root:resolve('.'),adminPort:port}).admin.listen(port,'127.0.0.1');await new Promise(r=>server.once('listening',r));t.after(()=>{server.closeAllConnections();server.close();});
+  const ids=Array.from({length:1000},(_,i)=>`c${String(i).padStart(32,'0')}`),insert=f.store.db.prepare('INSERT INTO chats SELECT account_id,?,name,kind,enabled FROM chats WHERE account_id=? AND id=?');
+  for(const id of ids)insert.run(id,f.id,G);
+  const token=f.create({chatIds:ids,sendChatIds:ids}),base=`http://127.0.0.1:${port}`,cookie=(await fetch(base)).headers.get('set-cookie').split(';')[0],headers={Cookie:cookie,'Content-Type':'application/json',Origin:base,'X-Line-Bridge':'dashboard'};
+  const response=await fetch(`${base}/admin/tokens/${token.id}/grants`,{method:'PUT',headers,body:JSON.stringify({grants:[f.grant({chatIds:ids,sendChatIds:ids.slice(1)})],currentGrants:token.grants,confirmed:true})});
+  assert.equal(response.status,200);assert.equal(f.store.token(token.id).grants[0].sendChatIds.length,999);
+  // Other dashboard routes keep the small limit.
+  assert.equal((await fetch(`${base}/admin/accounts`,{method:'POST',headers,body:JSON.stringify({label:'x'.repeat(40000)})})).status,413);
 });
 
 test('automatic chat adding keeps a sendChatIds it does not manage',async t=>{
