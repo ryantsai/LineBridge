@@ -86,7 +86,7 @@ export class Hub {
     return this.store.accounts().filter(a=>active.admin || active.grants.some(g=>g.accountId===a.id)).map(a=>{
       const grant=active.grants?.find(g=>g.accountId===a.id),view=this.view(a,grant?.chatIds);
       // Archive statistics are read data: a send-only grant sees reception health only.
-      if(grant&&!grant.read){const {storedMessages,lastSequence,lastMessage,...monitor}=view.monitor;view.monitor=monitor;}
+      if(grant&&!grant.read){const {storedMessages,unreadableMessages,lastSequence,lastMessage,...monitor}=view.monitor;view.monitor=monitor;}
       return {...view,...(!active.admin?{permissions:grant}:{})};
     });
   }

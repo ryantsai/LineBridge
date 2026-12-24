@@ -10,6 +10,8 @@ export function capture(store,vault,account,chat,message){
     const eventId=randomUUID(),cipher=vault.seal(message,`message:${eventId}`);
     const inserted=store.db.prepare('INSERT OR IGNORE INTO messages(event_id,account_id,chat_id,message_id,cipher,at) VALUES(?,?,?,?,?,?)').run(eventId,account,chat,message.id,cipher,new Date().toISOString());
     if(!inserted.changes)return null;
+    // Only the adapters set this top-level field, on a failed decryption; message text cannot reach it.
+    if(typeof message.unavailableReason==='string'){const key=`unreadable:${account}:${chat}`;store.setSetting(key,store.setting(key,0)+1);}
     indexMessage(store,vault,Number(inserted.lastInsertRowid),message);
     return Number(inserted.lastInsertRowid);
   });
@@ -46,5 +48,6 @@ export function monitorStatus(store,account,streams={},connectionStatus='connect
   // Counts come from a covering index; the latest time is the capture time of the newest
   // sequence (one row lookup), never a read of every archived row.
   const counts=store.db.prepare(`SELECT t.n AS storedMessages,t.s AS lastSequence,(SELECT at FROM messages WHERE seq=t.s) AS lastMessage FROM (SELECT COUNT(*) AS n,COALESCE(MAX(seq),0) AS s FROM messages WHERE account_id=? ${chatIds?`AND chat_id IN (${chatIds.map(()=>'?').join(',')})`:''}) t`).get(account,...(chatIds??[]));
-  return {enabled,status:!enabled?'off':connectionStatus!=='connected'?'disconnected':values.some(v=>v.health==='retrying')?'retrying':values.some(v=>['running','polling'].includes(v.status))?'running':'waiting',health,checkedAt:new Date(now).toISOString(),intervalSeconds,staleAfterMs,streams,...counts,retention:null,retentionPolicy:'until_account_removed',searchable:true};
+  const unreadable=chatIds?chatIds.reduce((n,c)=>n+store.setting(`unreadable:${account}:${c}`,0),0):store.db.prepare("SELECT value FROM settings WHERE key LIKE ?").all(`unreadable:${account}:%`).reduce((n,r)=>n+JSON.parse(r.value),0);
+  return {enabled,status:!enabled?'off':connectionStatus!=='connected'?'disconnected':values.some(v=>v.health==='retrying')?'retrying':values.some(v=>['running','polling'].includes(v.status))?'running':'waiting',health,checkedAt:new Date(now).toISOString(),intervalSeconds,staleAfterMs,streams,...counts,unreadableMessages:unreadable,retention:null,retentionPolicy:'until_account_removed',searchable:true};
 }
