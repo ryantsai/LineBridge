@@ -46,5 +46,8 @@ export function monitorStatus(store,account,streams={},connectionStatus='connect
   // Counts come from a covering index; the latest time is the capture time of the newest
   // sequence (one row lookup), never a read of every archived row.
   const counts=store.db.prepare(`SELECT t.n AS storedMessages,t.s AS lastSequence,(SELECT at FROM messages WHERE seq=t.s) AS lastMessage FROM (SELECT COUNT(*) AS n,COALESCE(MAX(seq),0) AS s FROM messages WHERE account_id=? ${chatIds?`AND chat_id IN (${chatIds.map(()=>'?').join(',')})`:''}) t`).get(account,...(chatIds??[]));
-  return {enabled,status:!enabled?'off':connectionStatus!=='connected'?'disconnected':values.some(v=>v.health==='retrying')?'retrying':values.some(v=>['running','polling'].includes(v.status))?'running':'waiting',health,checkedAt:new Date(now).toISOString(),intervalSeconds,staleAfterMs,streams,...counts,retention:null,retentionPolicy:'until_account_removed',searchable:true};
+  // Per chat: one index seek for MAX(seq), then one row lookup for its capture time.
+  const last=store.db.prepare('SELECT (SELECT at FROM messages WHERE seq=(SELECT MAX(seq) FROM messages WHERE account_id=? AND chat_id=?)) AS at');
+  const rooms=chats.map(c=>({chatId:c.id,lastCapturedAt:last.get(account,c.id).at??null}));
+  return {enabled,status:!enabled?'off':connectionStatus!=='connected'?'disconnected':values.some(v=>v.health==='retrying')?'retrying':values.some(v=>['running','polling'].includes(v.status))?'running':'waiting',health,checkedAt:new Date(now).toISOString(),intervalSeconds,staleAfterMs,streams,rooms,...counts,retention:null,retentionPolicy:'until_account_removed',searchable:true};
 }
