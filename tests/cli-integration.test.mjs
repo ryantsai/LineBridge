@@ -119,3 +119,11 @@ test('CLI delivery_unknown does not dispatch again, and revocation/pause still a
   store.setSetting('aiEnabled',false);assert.equal((await cli(['accounts'])).code,7);store.setSetting('aiEnabled',true);
   store.revoke(writer.id);assert.equal((await cli(['accounts'])).code,4);assert.equal(sends,1);
 });
+test('CLI send is refused outside sendChatIds while reads and accounts still work',async t=>{
+  const {hub,account,cli}=await fixture(t),{token}=hub.createToken({name:'Narrow sender',grants:[{accountId:account.id,read:true,send:true,sendChatIds:['demo-openchat']}]});
+  const send=(chat,key)=>cli(['send','--account',account.id,'--chat',chat,'--key',key,'--text','synthetic'],{token});
+  assert.deepEqual((await cli(['accounts'],{token})).json[0].permissions.sendChatIds,['demo-openchat']);
+  assert.equal((await cli(['read','--account',account.id,'--chat','demo-group'],{token})).code,0);
+  const denied=await send('demo-group','cli-scope-001');assert.equal(denied.code,4);assert.equal(denied.json.error,'scope_denied');
+  assert.equal((await send('demo-openchat','cli-scope-002')).json.delivery,'sandbox_only');
+});

@@ -2,7 +2,9 @@
 // stay the same; the change applies only to this token, never to other clients.
 
 // Omitted chatIds means every designated chat, including chats designated later.
-export function scopeText(grant){return grant.chatIds?`${grant.chatIds.length} 個指定聊天室`:'所有開放聊天室';}
+const chatText=chatIds=>chatIds?`${chatIds.length} 個指定聊天室`:'所有開放聊天室';
+// Omitted sendChatIds follows chatIds; an empty list means no chat may be sent to.
+export function scopeText(grant){return `${chatText(grant.chatIds)}${!grant.send?'':grant.sendChatIds?`，傳送限 ${chatText(grant.sendChatIds)}`:grant.read?'，傳送與讀取相同':''}`;}
 
 // Describe each change and whether it gains any permission or chat.
 export function scopeChanges(current,next,{accountName=id=>id,chatName=(_accountId,chatId)=>chatId}={}){
@@ -19,6 +21,19 @@ export function scopeChanges(current,next,{accountName=id=>id,chatName=(_account
       const added=now.filter(c=>!was.includes(c)),removed=was.filter(c=>!now.includes(c));
       if(added.length){widens=true;lines.push(`${name}：新增聊天室 ${added.map(c=>chatName(id,c)).join('、')}`);}
       if(removed.length)lines.push(`${name}：移除聊天室 ${removed.map(c=>chatName(id,c)).join('、')}`);
+    }
+    if(!after.send)continue;
+    const list=chatIds=>chatIds.map(c=>chatName(id,c)).join('、'),sent=before?.send?before.sendChatIds:undefined,sends=after.sendChatIds;
+    if(!sent&&sends){
+      if(before?.send&&before.chatIds&&sends.some(c=>!before.chatIds.includes(c)))widens=true;
+      lines.push(`${name}：傳送${before?.send?'改為':''}只限 ${chatText(sends)}：${list(sends)}`);
+    }else if(sent&&!sends){
+      if(!now||now.some(c=>!sent.includes(c)))widens=true;
+      lines.push(`${name}：傳送改為與讀取相同（${chatText(now)}${now?'':'，包含日後開放的聊天室'}）`);
+    }else if(sent&&sends){
+      const added=sends.filter(c=>!sent.includes(c)),removed=sent.filter(c=>!sends.includes(c));
+      if(added.length){widens=true;lines.push(`${name}：新增可傳送聊天室 ${list(added)}`);}
+      if(removed.length)lines.push(`${name}：移除可傳送聊天室 ${list(removed)}`);
     }
   }
   return {changed:lines.length>0,widens,lines};

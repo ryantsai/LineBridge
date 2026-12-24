@@ -17,11 +17,19 @@ import {cardKind} from './cards.mjs';
 const accountInput=z.object({label:z.string().trim().min(1).max(80),kind:z.enum(['line','demo']).default('line'),device:z.enum(['IOSIPAD','DESKTOPWIN','ANDROIDSECONDARY']).default('IOSIPAD')}).strict();
 // The scope editors accept at most this many chats per grant.
 export const MAX_SCOPE_CHATS=1000;
-const grantFields={accountId:z.string().min(1),read:z.boolean(),send:z.boolean(),chatIds:z.array(z.string().min(1).max(150)).min(1).max(MAX_SCOPE_CHATS).optional()};
+const scopeChatIds=z.array(z.string().min(1).max(150)).min(1).max(MAX_SCOPE_CHATS).optional();
+// Omitted sendChatIds follows the read scope; a stored empty list means no chat may be sent to.
+const grantFields={accountId:z.string().min(1),read:z.boolean(),send:z.boolean(),chatIds:scopeChatIds,sendChatIds:scopeChatIds};
 const tokenInput=z.object({name:z.string().trim().min(1).max(80),days:z.number().int().min(1).max(90).default(7),grants:z.array(z.object({...grantFields,localOnly:z.literal(true).optional()}).strict()).min(1).max(30)}).strict();
-const tokenScopeInput=z.object({grants:z.array(z.object(grantFields).strict()).min(1).max(30),currentGrants:z.array(z.object({accountId:z.string(),read:z.boolean(),send:z.boolean(),chatIds:z.array(z.string()).max(1000).optional(),localOnly:z.boolean().optional()}).strict()).max(30),confirmed:z.literal(true)}).strict();
-// Order-insensitive identity of a grant list; omitted chatIds (all designated chats) differs from any list.
-const grantKey=grants=>JSON.stringify(grants.map(g=>[g.accountId,g.read,g.send,g.chatIds?[...g.chatIds].sort():null,g.localOnly===true]).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0));
+const tokenScopeInput=z.object({grants:z.array(z.object(grantFields).strict()).min(1).max(30),currentGrants:z.array(z.object({accountId:z.string(),read:z.boolean(),send:z.boolean(),chatIds:z.array(z.string()).max(1000).optional(),sendChatIds:z.array(z.string()).max(1000).optional(),localOnly:z.boolean().optional()}).strict()).max(30),confirmed:z.literal(true)}).strict();
+// Order-insensitive identity of a grant list; an omitted chatIds or sendChatIds differs from any list.
+const grantKey=grants=>JSON.stringify(grants.map(g=>[g.accountId,g.read,g.send,g.chatIds?[...g.chatIds].sort():null,g.sendChatIds?[...g.sendChatIds].sort():null,g.localOnly===true]).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0));
+function checkSendScope(g){
+  if(!g.sendChatIds)return;
+  if(!g.send)fail(400,'send_scope_without_send','Turn on send before choosing sendChatIds.');
+  if(new Set(g.sendChatIds).size!==g.sendChatIds.length)fail(400,'duplicate_chat','Choose each chat once.');
+  if(g.chatIds&&g.sendChatIds.some(id=>!g.chatIds.includes(id)))fail(400,'send_scope_outside_chats','Every chat in sendChatIds must also be in chatIds.');
+}
 // Mirror LineJS's email-login checks so a malformed value fails here, before any LINE request.
 export const LOGIN_EMAIL=/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*$/,LOGIN_PASSWORD=/^[a-zA-Z0-9!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]{8,}$/;
 // Messages never echo the submitted values; the password lives only in this call chain.
@@ -122,11 +130,11 @@ export class Hub {
     if(chatId) {
       const chat=this.store.chat(accountId,chatId);
       if(!chat || (!actor.admin && !chat.enabled)) fail(403,'chat_not_designated','This chat has not been designated for AI access.');
-      if(!actor.admin&&!this.chatAllowed(actor,accountId,chatId))fail(403,'scope_denied','This chat is outside this AI client’s confirmed scope.');
+      if(!actor.admin&&!this.chatAllowed(actor,accountId,chatId,permission))fail(403,'scope_denied','This chat is outside this AI client’s confirmed scope.');
       return chat;
     }
   }
-  chatAllowed(actor,id,chatId) {const grant=actor.grants?.find(g=>g.accountId===id);return !!actor.admin||!!grant&&(!grant.chatIds||grant.chatIds.includes(chatId));}
+  chatAllowed(actor,id,chatId,permission) {const grant=actor.grants?.find(g=>g.accountId===id);return !!actor.admin||!!grant&&(!grant.chatIds||grant.chatIds.includes(chatId))&&(permission!=='send'||!grant.sendChatIds||grant.sendChatIds.includes(chatId));}
   // A gateway request is metered once on arrival (weight = MCP messages); its hub
   // reads then skip read metering. Sends always spend the separate send budget.
   limit(actor,send=false,weight=1) {
@@ -481,7 +489,7 @@ export class Hub {
   createToken(input) {
     const data=tokenInput.parse(input);
     if(new Set(data.grants.map(g=>g.accountId)).size!==data.grants.length)fail(400,'duplicate_grant','Choose each account once.');
-    for(const g of data.grants) {this.record(g.accountId);if(!g.read&&!g.send)fail(400,'empty_grant','Choose read or send for each account.');if(g.chatIds){if(new Set(g.chatIds).size!==g.chatIds.length)fail(400,'duplicate_chat','Choose each chat once.');for(const id of g.chatIds)this.authorize(adminActor,g.accountId,null,id);}}
+    for(const g of data.grants) {this.record(g.accountId);if(!g.read&&!g.send)fail(400,'empty_grant','Choose read or send for each account.');if(g.chatIds){if(new Set(g.chatIds).size!==g.chatIds.length)fail(400,'duplicate_chat','Choose each chat once.');}checkSendScope(g);for(const id of [...(g.chatIds??[]),...(g.sendChatIds??[])])this.authorize(adminActor,g.accountId,null,id);}
     const token=`lb_${randomBytes(32).toString('base64url')}`,record=this.store.addToken(data.name,digest(token),data.grants,data.days);
     this.store.audit('local-admin','token.create',null,null,'ok');const {hash,...safe}=record;return {...safe,token};
   }
@@ -499,13 +507,13 @@ export class Hub {
       if(new Set(data.grants.map(g=>g.accountId)).size!==data.grants.length)fail(400,'duplicate_grant','Choose each account once.');
       for(const g of data.grants){
         this.record(g.accountId);if(!g.read&&!g.send)fail(400,'empty_grant','Choose read or send for each account.');
-        if(!g.chatIds)continue;
-        if(new Set(g.chatIds).size!==g.chatIds.length)fail(400,'duplicate_chat','Choose each chat once.');
+        if(g.chatIds&&new Set(g.chatIds).size!==g.chatIds.length)fail(400,'duplicate_chat','Choose each chat once.');
+        checkSendScope(g);
         const previous=token.grants.find(p=>p.accountId===g.accountId);
-        for(const chatId of g.chatIds){
+        for(const [chatIds,listed] of [[g.chatIds,previous?.chatIds],[g.sendChatIds,previous?.sendChatIds??previous?.chatIds]])for(const chatId of chatIds??[]){
           const chat=this.store.chat(g.accountId,chatId);
           if(!chat)fail(404,'chat_not_found','Refresh the chat list and try again.');
-          if(!chat.enabled&&!(previous&&(!previous.chatIds||previous.chatIds.includes(chatId))))fail(409,'chat_not_designated','Designate this chat for AI access before adding it to a token.');
+          if(!chat.enabled&&!(previous&&(!listed||listed.includes(chatId))))fail(409,'chat_not_designated','Designate this chat for AI access before adding it to a token.');
         }
       }
       this.store.setTokenGrants(id,data.grants);this.store.audit('local-admin','token.scope',null,null,'ok');
