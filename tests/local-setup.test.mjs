@@ -29,7 +29,7 @@ const unavailable=()=>{throw Object.assign(new Error('synthetic-secret-never-exp
 test('explicit combined confirmation enrolls a unique protected profile; repeats reuse grant and revoke deletes it',async t=>{
   const f=await fixture(t),{setup,credentials,id,store}=f;
   credentials.items.set('default',{url:'https://old.example',token:'synthetic-existing-token'});
-  assert.throws(()=>setup.enable(id,{chatIds:['demo-group'],read:true,send:false,confirmed:true}));
+  for(const invalid of [{read:false},{send:undefined},{send:'false'}])assert.throws(()=>setup.enable(id,{...confirm(),...invalid}));
   assert.throws(()=>setup.enable(id,{chatIds:['demo-group'],read:true,send:true,confirmed:false}));assert.equal(store.tokens().length,0);
   const [first,second]=await Promise.all([setup.enable(id,confirm()),setup.enable(id,confirm())]);
   assert.equal(first.profile,second.profile);assert.equal(first.health,'sandbox');assert.equal(first.ready,false);assert.equal(first.grantActive,true);assert.match(first.profile,/^linebridge-/);assert.equal(credentials.creates,1);
@@ -39,6 +39,24 @@ test('explicit combined confirmation enrolls a unique protected profile; repeats
   assert.ok(!JSON.stringify([first,setup.record(id),store.audits()]).includes((await credentials.get(first.profile)).token));
   const a=await actor(f);const sent=await f.hub.send(a,id,'demo-group','synthetic send','setup-send-001');assert.equal(sent.delivery,'sandbox_only');assert.equal((await f.hub.send(a,id,'demo-group','synthetic send','setup-send-001')).replayed,true);
   const disabled=await setup.revoke(id);assert.equal(disabled.grantActive,false);assert.equal(disabled.phase,'revoked');assert.equal(credentials.items.has(first.profile),false);assert.equal(credentials.items.get('default').token,'synthetic-existing-token');assert.throws(()=>f.hub.accounts(a),{code:'invalid_token'});
+});
+
+test('a read-only setup never gains send access, including through automatic additions, and its mode is fixed until revoked',async t=>{
+  const f=await fixture(t),{setup,id,store}=f,readOnly={...confirm(),send:false};
+  assert.deepEqual((await setup.status(id)).permissions,{read:true,send:true});
+  const pending=setup.enable(id,readOnly);assert.throws(()=>setup.enable(id,confirm()),{code:'setup_busy'});
+  assert.deepEqual((await pending).permissions,{read:true,send:false});
+  assert.deepEqual(activeToken(f).grants,[{accountId:id,read:true,send:false,chatIds:['demo-group'],localOnly:true}]);
+  const a=await actor(f);await f.hub.read(a,id,'demo-group');
+  await assert.rejects(f.hub.send(a,id,'demo-group','synthetic denied','read-only-001'),{code:'scope_denied'});
+  await setup.enable(id,readOnly);await assert.rejects(setup.enable(id,confirm()),{code:'setup_scope_conflict'});
+  assert.equal(activeToken(f).grants[0].send,false);
+  await setup.updateSettings(id,{autoMonitorNewChats:true});
+  f.hub.driver(id).rooms.push({id:'new-group',name:'New group',kind:'group'});await f.hub.discover(id);
+  assert.deepEqual(activeToken(f).grants[0].chatIds,['demo-group','new-group']);assert.equal(activeToken(f).grants[0].send,false);
+  await f.hub.read(a,id,'new-group');await assert.rejects(f.hub.send(a,id,'new-group','synthetic denied','read-only-002'),{code:'scope_denied'});
+  const revoked=await setup.revoke(id);assert.equal(revoked.permissions.send,false,'The wizard starts from the previous choice');
+  assert.equal((await setup.enable(id,confirm())).permissions.send,true);assert.equal(store.tokens().filter(token=>!token.revoked).length,1);
 });
 
 test('new designations never broaden listing, reads, events, search or sends; unknown sends are never retried',async t=>{

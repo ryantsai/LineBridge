@@ -13,7 +13,7 @@ const changed=()=>fail(409,'chat_access_changed','Permissions changed. Refresh a
 // Toggle an existing managed profile, never enroll or repair a credential here.
 export class ChatAccess {
   constructor(setup,{authentication=()=> 'token',ownershipTimeoutMs=5000}={}){this.setup=setup;this.hub=setup.hub;this.store=this.hub.store;this.authentication=authentication;this.ownershipTimeoutMs=ownershipTimeoutMs;}
-  owned(id,record,token){return record?.phase==='enabled'&&record.url===this.setup.url&&Array.isArray(record.chatIds)&&token?.grants.length===1&&token.grants[0].accountId===id&&token.grants[0].localOnly===true&&token.grants[0].read===true&&token.grants[0].send===true&&Array.isArray(token.grants[0].chatIds)&&equal(record.chatIds,token.grants[0].chatIds);}
+  owned(id,record,token){return record?.phase==='enabled'&&record.url===this.setup.url&&Array.isArray(record.chatIds)&&token?.grants.length===1&&token.grants[0].accountId===id&&token.grants[0].localOnly===true&&token.grants[0].read===true&&typeof token.grants[0].send==='boolean'&&Array.isArray(token.grants[0].chatIds)&&equal(record.chatIds,token.grants[0].chatIds);}
   // Everything another operator could change while a credential read is pending.
   fingerprint(id,record,token,chat){
     const grants=this.store.tokens().map(t=>({id:t.id,grants:t.grants,revoked:t.revoked,expires_at:t.expires_at,revision:this.store.setting(`tokenGrantRevision:${t.id}`,0),revocation:this.store.setting(`tokenRevocation:${t.id}`,0)}));
@@ -29,9 +29,10 @@ export class ChatAccess {
   preview(id,chatId){
     const s=this.state(id,chatId),managed=!!(s.ownedShape&&active(s.token));
     const gatewayEnabled=this.store.setting('aiEnabled',true),selectedChatIds=this.store.chats(id).filter(c=>c.enabled).map(c=>c.id);
+    const profileSend=managed&&s.token.grants[0].send;
     const effectiveChatIds=managed&&gatewayEnabled?s.record.chatIds.filter(value=>selectedChatIds.includes(value)):[];
-    return {snapshot:s.snapshot,chat:{id:chatId,name:s.chat.name,kind:s.chat.kind,enabled:!!s.chat.enabled},profile:s.record?.profile??null,managed,
-      permissions:{read:effectiveChatIds.includes(chatId),send:effectiveChatIds.includes(chatId)},chatIds:s.record?.chatIds??[],selectedChatIds,effectiveChatIds,gatewayEnabled,
+    return {snapshot:s.snapshot,chat:{id:chatId,name:s.chat.name,kind:s.chat.kind,enabled:!!s.chat.enabled},profile:s.record?.profile??null,managed,profileSend,
+      permissions:{read:effectiveChatIds.includes(chatId),send:profileSend&&effectiveChatIds.includes(chatId)},chatIds:s.record?.chatIds??[],selectedChatIds,effectiveChatIds,gatewayEnabled,
       setupRequired:!managed,authorization:'saved',reception:'check_monitor_health_separately'};
   }
   ready(id,signal){
@@ -73,7 +74,7 @@ export class ChatAccess {
         this.store.setTokenGrants(s.token.id,[{...s.token.grants[0],chatIds}]);
         this.setup.save(id,{...s.record,chatIds});
       }
-      this.store.audit('local-admin','chat.access',id,chatId,data.enabled?'monitor+local-read+send':'disabled');
+      this.store.audit('local-admin','chat.access',id,chatId,data.enabled?`monitor+local-read${s.token.grants[0].send?'+send':''}`:'disabled');
       return this.preview(id,chatId);
     });
     this.refreshReceiver(id);

@@ -4,7 +4,8 @@
 
 After enabling Local AI setup, a chat's AI toggle asks you to confirm the chat
 name/ID, existing profile, and resulting read/send scope. ON atomically adds that
-chat to monitoring and the existing managed local-only profile; OFF removes it.
+chat to monitoring and the existing managed local-only profile, with that profile's
+permissions (read + send, or read-only); OFF removes it.
 Turning off the final chat leaves an explicit empty scope. The credential, token
 expiry, and unrelated clients' grant definitions are preserved. OFF also blocks
 other clients from that chat because monitoring selection is a shared gate.
