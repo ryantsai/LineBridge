@@ -317,7 +317,7 @@ function renderMonitoring(){
   $('#monitor-account').value=monitorAccount || '';$('#monitor-account').disabled=!state.accounts.length;
   const a=state.accounts.find(a=>a.id===monitorAccount),m=a?.monitor ?? {enabled:false,status:'off',storedMessages:0};
   const toggle=$('#toggle-monitor');toggle.setAttribute('aria-checked',String(!!m.enabled));toggle.disabled=!a||(!m.enabled&&a.status!=='connected');
-  const live=a&&m.enabled&&a.status==='connected',facts=a?[nice(a.status==='connected'?m.status:m.enabled?'disconnected':'off'),`${a.designatedChats} 個聊天室`,...(a.localSetup?.grantActive&&a.localSetup.autoMonitorNewChats?['自動加入新聊天室']:[]),`已存 ${(m.storedMessages || 0).toLocaleString('zh-TW')} 則`,...(m.lastMessage?[`最新 ${short(m.lastMessage)}`]:[])]:[];
+  const live=a&&m.enabled&&a.status==='connected',facts=a?[nice(a.status==='connected'?m.status:m.enabled?'disconnected':'off'),`${a.designatedChats} 個聊天室`,...(a.localSetup?.grantActive&&a.localSetup.autoMonitorNewChats?['自動加入新聊天室']:[]),`已存 ${(m.storedMessages || 0).toLocaleString('zh-TW')} 則`,...(m.coverageSince?[`涵蓋自 ${short(m.coverageSince)}`]:[]),...(m.lastMessage?[`最新 ${short(m.lastMessage)}`]:[])]:[];
   $('#monitor-detail').innerHTML=a?`<span class="dot ${live?'good live':m.enabled?'warn':''}"></span>${escape(facts.join(' · '))}`:'';
   const streams=Array.isArray(m.streams)?m.streams:Object.values(m.streams ?? {});
   const healthLabel={healthy:'正常',stale:`超過 ${(m.staleAfterMs??75000)/1000} 秒未成功`,waiting:'等待首次成功',initializing:'同步中',retrying:'重試中',disconnected:'帳號未連線',off:'已停止',sandbox:'沙盒',no_chats:'尚未開放聊天室'};

@@ -209,6 +209,8 @@ export class Hub {
     const fresh=!this.store.setting(`monitor:${id}`,false),driver=enabled?this.driver(id):this.runtime.get(id)?.driver;
     const revision=previousRevision+1;this.store.setSetting(`monitorRevision:${id}`,revision);
     const r=this.runtime.get(id);if(r)r.monitorStreams=enabled&&account.kind==='demo'?{demo:{channel:'demo',status:'running'}}:{};
+    // false marks a start not yet confirmed; coverage begins when the receiver really starts, possibly at a later reconnect. Written first, so an interrupted enable cannot revive an old time.
+    if(enabled&&fresh)this.store.setSetting(`monitorSince:${id}`,false);
     this.store.setSetting(`monitor:${id}`,enabled);
     this.cancelDiscovery(r);
     // Apply the preference immediately (capture obeys it), but serialize worker
@@ -217,6 +219,7 @@ export class Hub {
     const prior=this.monitorQueues.get(id),job=(prior??Promise.resolve()).catch(()=>{}).then(async()=>{
       if(this.stopping||this.runtime.get(id)!==r||r?.status!=='connected'||this.store.setting(`monitorRevision:${id}`,0)!==revision)return;
       if(enabled)await driver.startMonitor?.(this.store.chats(id).filter(c=>c.enabled),fresh,refreshIntervalSeconds(this.store)*1000);else if(driver?.ready)await driver.stopMonitor?.();
+      if(enabled&&this.store.setting(`monitorSince:${id}`,null)===false&&this.store.setting(`monitorRevision:${id}`,0)===revision)this.store.setSetting(`monitorSince:${id}`,new Date().toISOString());
     });this.monitorQueues.set(id,job);
     try{await job;}
     // Only a start refused on a live connection turns the choice off. A failed restore or a lost

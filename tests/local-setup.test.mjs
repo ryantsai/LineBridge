@@ -202,6 +202,13 @@ test('partial monitor failure restores selection/preferences and removes the new
   await assert.rejects(f.setup.enable(f.id,confirm()),{code:'setup_failed'});assert.equal(activeToken(f).revoked,1);assert.equal(f.credentials.items.size,0);assert.deepEqual(f.store.chats(f.id).filter(c=>c.enabled).map(c=>c.id),['demo-openchat']);assert.equal(f.store.setting(`monitor:${f.id}`),false);
 });
 
+test('a rolled-back setup keeps the coverage start of monitoring that was already on',async t=>{
+  const f=await fixture(t);f.hub.designate(f.id,'demo-group',true);await f.hub.monitor(f.id,true);const since=()=>f.hub.view(f.hub.record(f.id)).monitor.coverageSince,before=since();assert.match(before,/^\d{4}-/);
+  let starts=0;f.hub.driver(f.id).startMonitor=async()=>{if(++starts===1)throw new Error('synthetic refusal');};
+  await assert.rejects(f.setup.enable(f.id,confirm()),{code:'setup_failed'});
+  assert.equal(starts,2);assert.equal(f.store.setting(`monitor:${f.id}`),true);assert.equal(since(),before);
+});
+
 test('scope changes and revocation during enrollment cannot activate a late grant',async t=>{
   for(const event of ['selection','revoke','token-revoke','disconnect','pause']){
     const f=await fixture(t);let release,started;const wait=new Promise(r=>{release=r;}),entered=new Promise(r=>{started=r;}),create=f.credentials.create.bind(f.credentials);

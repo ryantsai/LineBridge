@@ -127,3 +127,39 @@ test('shutdown cancellation of a pending monitor start preserves the saved monit
   const draining=hub.drain();cancel(new Error('synthetic shutdown cancellation'));await failed;await draining;
   assert.equal(store.setting(`monitor:${account.id}`),true);
 });
+
+test('monitor coverageSince records only a successful off-to-on start and ignores re-enables and restores',async t=>{
+  const {hub,store,account}=await setup(t),since=()=>hub.view(account).monitor.coverageSince,id=account.id;
+  assert.equal(since(),null);
+  await hub.monitor(id,true);const first=since();assert.match(first,/^\d{4}-\d\d-\d\dT/);
+  await new Promise(r=>setTimeout(r,5));
+  await hub.monitor(id,true);await hub.monitor(id,true,{restore:true});hub.designate(id,'demo-group',true);assert.equal(since(),first);
+  await hub.monitor(id,false);assert.equal(since(),null);
+  hub.driver(id).startMonitor=async()=>{throw new Error('synthetic refusal');};
+  await assert.rejects(hub.monitor(id,true));assert.equal(store.setting(`monitor:${id}`),false);assert.equal(since(),null);
+});
+
+test('monitor coverageSince waits for the receiver start and stays null for accounts that were already monitoring',async t=>{
+  const {hub,store,account}=await setup(t),id=account.id,since=()=>hub.view(account).monitor.coverageSince;
+  store.setSetting(`monitor:${id}`,true);await hub.monitor(id,true,{restore:true});assert.equal(since(),null);
+  await hub.monitor(id,false);
+  let free;hub.monitorQueues.set(id,new Promise(r=>{free=r;}));
+  const queued=hub.monitor(id,true);hub.disconnect(id);free();await queued;
+  assert.equal(since(),null);assert.equal(store.setting(`monitor:${id}`),true);
+  await hub.connect(id);assert.match(since(),/^\d{4}-/);
+});
+
+test('an enable interrupted between its two writes cannot show the previous coverageSince',async t=>{
+  const {hub,store,account}=await setup(t),id=account.id,set=store.setSetting.bind(store);await hub.monitor(id,true);await hub.monitor(id,false);
+  let writes=0;store.setSetting=(key,value)=>{if(/^monitor(Since)?:/.test(key)&&++writes===2)throw new Error('synthetic crash');return set(key,value);};
+  await assert.rejects(hub.monitor(id,true));store.setSetting=set;
+  assert.equal(hub.view(account).monitor.coverageSince,null);
+});
+
+test('a superseded monitor start does not record coverageSince',async t=>{
+  const {hub,account}=await setup(t),id=account.id;let release;
+  hub.driver(id).startMonitor=()=>new Promise(r=>{release=r;});
+  const start=hub.monitor(id,true);await new Promise(r=>setImmediate(r));
+  const stop=hub.monitor(id,false);release();await start;await stop;
+  assert.equal(hub.view(account).monitor.coverageSince,null);
+});
