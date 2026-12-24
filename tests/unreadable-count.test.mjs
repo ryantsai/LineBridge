@@ -23,6 +23,8 @@ test('decryption-failure placeholders are counted once, per scope, and only when
   assert.equal(monitorStatus(store,id,{},'connected',['demo-group']).unreadableMessages,1);
   assert.equal(monitorStatus(store,id,{},'connected',[]).unreadableMessages,0);
   assert.throws(()=>hub.capture(id,'demo-group',{...lost('big'),text:'x'.repeat(100001)}));
+  store.db.exec("CREATE TRIGGER fail_index BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT,'synthetic'); END");
+  assert.throws(()=>hub.capture(id,'demo-group',lost('rolled-back')));store.db.exec('DROP TRIGGER fail_index');
   assert.equal(monitorStatus(store,id).unreadableMessages,2);
 });
 
