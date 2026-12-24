@@ -347,7 +347,11 @@ async function refreshMonitorFeed(force=false){
 }
 $('#monitor-account').addEventListener('change',()=>{monitorAccount=$('#monitor-account').value;monitorVersion='';$('#monitor-feed').innerHTML='<div class="empty"><span class="spinner"></span></div>';renderMonitoring();action(()=>refreshMonitorFeed(true));});
 $('#toggle-monitor').addEventListener('click',()=>action(async()=>{const a=state.accounts.find(a=>a.id===monitorAccount);if(!a)return;const toggle=$('#toggle-monitor');toggle.disabled=true;toggle.setAttribute('aria-checked',String(!a.monitor?.enabled));try{await api(`/accounts/${a.id}/monitor`,{method:'POST',body:JSON.stringify({enabled:!a.monitor?.enabled})});await refresh();toast(state.accounts.find(account=>account.id===a.id)?.monitor.enabled?'已開始監聽':'已停止監聽');}finally{renderMonitoring();}}));
-$('#monitor-streams').addEventListener('click',event=>{const button=event.target.closest('#acknowledge-gap'),accountId=monitorAccount;if(!button)return;button.disabled=true;void action(async()=>{try{await api(`/accounts/${accountId}/monitor/gap/acknowledge`,{method:'POST',body:JSON.stringify({gapAt:button.dataset.gapAt})});toast('已清除提示');}finally{await refresh();renderMonitoring();}});});
+$('#monitor-streams').addEventListener('click',event=>{const button=event.target.closest('#acknowledge-gap'),accountId=monitorAccount;if(!button)return;button.disabled=true;void action(async()=>{
+  try{await api(`/accounts/${accountId}/monitor/gap/acknowledge`,{method:'POST',body:JSON.stringify({gapAt:button.dataset.gapAt})});}
+  // A refresh already running may hold the state from before the acknowledgement.
+  finally{while(refreshRunning)await new Promise(resolve=>setTimeout(resolve,50));await refresh();renderMonitoring();if(document.activeElement===document.body)($('#acknowledge-gap')??$('#toggle-monitor')).focus();}
+  toast('已清除提示');});});
 async function readMessages(){
   const accountId=selectedAccount,chatId=selectedChat,chat=chats.find(c=>c.id===chatId),a=state.accounts.find(a=>a.id===accountId);if(!chat)return;
   if(reading)return;reading=true;const draft=$('#send-form textarea')?.value ?? '';
