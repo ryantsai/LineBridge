@@ -27,6 +27,15 @@ test('health checks every designated stream and cannot hide missing, stale, disa
   store.setSetting(`monitor:${a.id}`,true);store.designate(a.id,'room',false);store.designate(a.id,'group',false);
   status=monitorStatus(store,a.id,streams);assert.equal(status.health,'no_chats');assert.deepEqual(status.streams,{});
 });
+test('monitor rooms report when each designated chat was last archived, within the caller scope',async t=>{
+  const {hub,store,id}=await setup(t);for(const c of ['demo-group','demo-openchat'])hub.designate(id,c,true);await hub.monitor(id,true);
+  const msg=(n,text)=>({id:n,senderId:'person',text,timestamp:'2026-10-01T00:00:00Z'});
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-10-03T00:00:00Z')});hub.capture(id,'demo-group',msg('a','one'));
+  t.mock.timers.tick(5000);hub.capture(id,'demo-group',msg('b','two'));
+  assert.deepEqual(monitorStatus(store,id).rooms,[{chatId:'demo-openchat',lastCapturedAt:null},{chatId:'demo-group',lastCapturedAt:'2026-10-03T00:00:05.000Z'}]);
+  assert.deepEqual(monitorStatus(store,id,{},'connected',['demo-openchat']).rooms,[{chatId:'demo-openchat',lastCapturedAt:null}]);
+  assert.deepEqual(hub.accounts(adminActor)[0].monitor.rooms.map(r=>r.chatId),['demo-openchat','demo-group']);
+});
 test('encrypted inbox only captures designated chats while monitoring; deduplicates and filters revoked chat access',async t=>{
   const {hub,store,vault,id}=await setup(t),message={id:'new-message',senderId:'person',text:'private inbox text',timestamp:'2026-10-01T00:00:00Z'};
   assert.equal(hub.capture(id,'demo-group',message),null);hub.designate(id,'demo-group',true);assert.equal(hub.capture(id,'demo-group',message),null);

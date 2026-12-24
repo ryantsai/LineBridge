@@ -252,7 +252,7 @@ test('confirmed sends survive bookkeeping failures; send-only tokens see no arch
   f.store.audit=(...args)=>{if(args[1]==='messages.send')throw new Error('synthetic disk failure');return audit(...args);};
   const sent=await f.hub.send(actor,f.account.id,'demo-group','confirmed','bookkeeping-001');assert.equal(sent.replayed,false);assert.equal(f.store.send(actor.id,'bookkeeping-001').state,'sent');f.store.audit=audit;
   const sender=f.hub.authenticate(f.hub.createToken({name:'Send only',grants:[{accountId:f.account.id,read:false,send:true}]}).token),reader=f.hub.authenticate(f.hub.createToken({name:'Reader',grants:[{accountId:f.account.id,read:true,send:false}]}).token);
-  assert.equal(f.hub.accounts(sender)[0].monitor.storedMessages,undefined);assert.equal(f.hub.accounts(sender)[0].monitor.lastMessage,undefined);assert.equal(typeof f.hub.accounts(reader)[0].monitor.storedMessages,'number');
+  assert.equal(f.hub.accounts(sender)[0].monitor.storedMessages,undefined);assert.equal(f.hub.accounts(sender)[0].monitor.lastMessage,undefined);assert.equal(f.hub.accounts(sender)[0].monitor.rooms,undefined);assert.ok(Array.isArray(f.hub.accounts(reader)[0].monitor.rooms));assert.equal(typeof f.hub.accounts(reader)[0].monitor.storedMessages,'number');
 });
 
 test('a failing account-check retry never leaves an unhandled rejection',async t=>{
