@@ -149,6 +149,13 @@ test('monitor coverageSince waits for the receiver start and stays null for acco
   await hub.connect(id);assert.match(since(),/^\d{4}-/);
 });
 
+test('an enable interrupted between its two writes cannot show the previous coverageSince',async t=>{
+  const {hub,store,account}=await setup(t),id=account.id,set=store.setSetting.bind(store);await hub.monitor(id,true);await hub.monitor(id,false);
+  let writes=0;store.setSetting=(key,value)=>{if(/^monitor(Since)?:/.test(key)&&++writes===2)throw new Error('synthetic crash');return set(key,value);};
+  await assert.rejects(hub.monitor(id,true));store.setSetting=set;
+  assert.equal(hub.view(account).monitor.coverageSince,null);
+});
+
 test('a superseded monitor start does not record coverageSince',async t=>{
   const {hub,account}=await setup(t),id=account.id;let release;
   hub.driver(id).startMonitor=()=>new Promise(r=>{release=r;});

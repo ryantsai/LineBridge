@@ -209,9 +209,9 @@ export class Hub {
     const fresh=!this.store.setting(`monitor:${id}`,false),driver=enabled?this.driver(id):this.runtime.get(id)?.driver;
     const revision=previousRevision+1;this.store.setSetting(`monitorRevision:${id}`,revision);
     const r=this.runtime.get(id);if(r)r.monitorStreams=enabled&&account.kind==='demo'?{demo:{channel:'demo',status:'running'}}:{};
-    this.store.setSetting(`monitor:${id}`,enabled);
-    // false marks a start not yet confirmed; coverage begins when the receiver really starts, possibly at a later reconnect.
+    // false marks a start not yet confirmed; coverage begins when the receiver really starts, possibly at a later reconnect. Written first, so an interrupted enable cannot revive an old time.
     if(enabled&&fresh)this.store.setSetting(`monitorSince:${id}`,false);
+    this.store.setSetting(`monitor:${id}`,enabled);
     this.cancelDiscovery(r);
     // Apply the preference immediately (capture obeys it), but serialize worker
     // controls so a delayed start cannot run after a newer stop. Skip controls
