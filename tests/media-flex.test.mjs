@@ -64,7 +64,7 @@ test('Flex rejects malformed JSON, unknown metadata, excessive size and unsafe a
   for(const value of [{...payload(),acknowledgeTransportSecurity:false},{...payload(),extra:'x'},{...payload(),altText:' '},{...payload(),contents:{type:'bubble',body:{type:'box',layout:'vertical',contents:[{type:'button',action:{type:'uri',label:'X',uri:'javascript:alert(1)'}}]}}}])assert.throws(()=>validateFlex(value),{code:'invalid_flex'});
 });
 test('Flex uses send scope and existing idempotency/unknown-delivery state, blocks OpenChat before network',async t=>{
-  const {hub,account,driver}=await fixture(t);let calls=0;driver.sendFlex=async()=>{calls++;return {messageId:'synthetic-1',protection:'line_transport'};};
+  const {hub,account,driver}=await fixture(t);let calls=0;driver.sendFlex=async()=>{calls++;return {messageId:'synthetic-1',protection:'line_transport'};};hub.setLocalAccess(account.id,{read:true,send:true});
   await assert.rejects(hub.sendFlex(localActor,account.id,'demo-openchat',payload(),'flex-key-001'),{code:'flex_transport_unsupported'});assert.equal(calls,0);
   hub.setLocalAccess(account.id,{read:true,send:false});await assert.rejects(hub.sendFlex(localActor,account.id,'demo-group',payload(),'flex-key-001'),{code:'scope_denied'});
   hub.setLocalAccess(account.id,{read:true,send:true});await hub.sendFlex(localActor,account.id,'demo-group',payload(),'flex-key-001');

@@ -70,7 +70,7 @@ Choose **Tailscale Funnel · HTTPS 公開網址**. It reuses the installed, sign
 
 Existing routes on the selected port are never overwritten. An exact matching external route may be reused without claiming ownership; otherwise choose another port. Stopping the connector or gracefully stopping the service removes only the matching route created in this run, and refuses cleanup if another process changed it. Quitting only the tray leaves the route running. Private Serve routes on other ports remain intact. Bearer authentication and admin isolation apply to public Funnel traffic. [Funnel CLI](https://tailscale.com/docs/reference/tailscale-cli/funnel).
 
-**同一台主機 · 直接連線** is available for local use with a Bearer token. The CLI alone has an explicit `--trust-local` development opt-in restricted to direct loopback, the local provider, and requests without browser/proxy metadata. Services started by the tray enforce tokens. Selecting a tunnel does not grant token-free access, and an invalid supplied token never falls back to local trust.
+**同一台主機 · 直接連線** is available for local use with a Bearer token. The CLI alone has an explicit `--trust-local` development opt-in restricted to direct loopback, the local provider, and requests without browser/proxy metadata. Services started by the tray enforce tokens. Selecting a tunnel does not grant token-free access, and an invalid supplied token never falls back to local trust. In token-free mode, a newly added account (sandbox included) can be read but not sent from until you turn on **傳送** for it under **AI 存取** → **本機 AI 權限**. Accounts added by earlier versions keep their setting, or read + send if none was ever saved.
 
 ## Quick Tunnel
 

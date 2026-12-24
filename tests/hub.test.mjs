@@ -14,12 +14,28 @@ async function setup(t,factory){
 }
 const mint=(hub,account,send=false)=>hub.createToken({name:'Test AI',days:7,grants:[{accountId:account.id,read:true,send}]});
 
+test('new accounts start without token-free sending; accounts without a stored setting keep the old default',async t=>{
+  const {hub,store,account}=await setup(t);
+  for(const id of [account.id,(await hub.addAccount({label:'Phone',kind:'line'})).id,store.addAccount('Direct','line','IOSIPAD').id])assert.deepEqual(store.setting(`localAccess:${id}`),{read:true,send:false});
+  hub.designate(account.id,'demo-group',true);
+  assert.equal((await hub.read(localActor,account.id,'demo-group')).untrustedContent,true);
+  await assert.rejects(hub.send(localActor,account.id,'demo-group','hello','new-local-001'),{code:'scope_denied'});
+  hub.setLocalAccess(account.id,{read:true,send:true});assert.equal((await hub.send(localActor,account.id,'demo-group','hello','new-local-001')).delivery,'sandbox_only');
+  store.db.prepare('DELETE FROM settings WHERE key=?').run(`localAccess:${account.id}`);assert.deepEqual(hub.localAccess(account.id),{read:true,send:true});
+});
+test('account creation leaves no account behind when its local access setting cannot be stored',async t=>{
+  const {hub,store}=await setup(t),before=store.accounts();
+  store.db.exec("CREATE TRIGGER refuse_local BEFORE INSERT ON settings WHEN NEW.key LIKE 'localAccess:%' BEGIN SELECT RAISE(ABORT,'synthetic write failure'); END");
+  await assert.rejects(hub.addAccount({label:'Half created',kind:'demo'}),/synthetic write failure/);assert.deepEqual(store.accounts(),before);
+  store.db.exec('DROP TRIGGER refuse_local');assert.equal((await hub.addAccount({label:'Retry',kind:'demo'})).status,'connected');
+});
+
 test('the local AI needs no token but sees only selected accounts/chats and obeys local permissions',async t=>{
   const {hub,store,account}=await setup(t),other=await hub.addAccount({label:'Other sandbox',kind:'demo'});
   assert.deepEqual(hub.accounts(localActor),[]);
   hub.designate(account.id,'demo-group',true);
   assert.equal(hub.accounts(localActor).length,1);
-  assert.deepEqual(hub.accounts(localActor)[0].permissions,{accountId:account.id,read:true,send:true});
+  assert.deepEqual(hub.accounts(localActor)[0].permissions,{accountId:account.id,read:true,send:false});
   assert.equal((await hub.read(localActor,account.id,'demo-group')).untrustedContent,true);
   await assert.rejects(hub.read(localActor,other.id,'demo-group'),{code:'scope_denied'});
   await assert.rejects(hub.read(localActor,account.id,'demo-openchat'),{code:'chat_not_designated'});
@@ -36,7 +52,7 @@ test('the local AI needs no token but sees only selected accounts/chats and obey
 });
 
 test('local access changes are checked before queued sends and after upstream reads',async t=>{
-  const {hub,account}=await setup(t);hub.designate(account.id,'demo-group',true);
+  const {hub,account}=await setup(t);hub.designate(account.id,'demo-group',true);hub.setLocalAccess(account.id,{read:true,send:true});
   let release;const first=hub.serialized(account.id,()=>new Promise(resolve=>{release=resolve;}));await new Promise(resolve=>setImmediate(resolve));
   const send=hub.send(localActor,account.id,'demo-group','hello','queued-local-001');hub.setLocalAccess(account.id,{read:true,send:false});release();await first;
   await assert.rejects(send,{code:'scope_denied'});
