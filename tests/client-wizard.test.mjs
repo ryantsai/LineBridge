@@ -18,7 +18,7 @@ async function wizardAtChats(t,localSetup){
     const id=selector.slice(1);if(!html.includes(`id="${id}"`))return null;
     return elements[id]??={dataset:{},listeners:{},innerHTML:'',classList,focus(){},querySelector:()=>null,querySelectorAll:()=>[],addEventListener(type,job){this.listeners[type]=job;}};
   }};
-  const previous=globalThis.document;globalThis.document={querySelector:()=>root,querySelectorAll:()=>[],activeElement:null};t.after(()=>{globalThis.document=previous;});
+  globalThis.document={querySelector:()=>root,querySelectorAll:()=>[],activeElement:null};t.after(()=>{delete globalThis.document;});
   const chats=[{id:'c1',name:'C1',kind:'group',enabled:true}],wizard=createWizard({escape:String,nice:String,avatar:()=>'',action:job=>jobs.push(Promise.resolve().then(job)),getState:()=>({accounts:[account]}),getSelected:()=>'a',getChats:()=>chats,enable:async(id,body)=>calls.push(body),updateScope:async(id,body)=>calls.push(body),openAccount(){},go(){}});
   const fire=async(id,type='click',event)=>{root.querySelector(`#${id}`).listeners[type](event);await Promise.all(jobs);};
   wizard.start();await fire('wizard-next');wizard.accountAdded();assert.equal(wizard.step,2);
