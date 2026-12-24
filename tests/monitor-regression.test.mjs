@@ -147,3 +147,20 @@ test('interval-aware freshness, pending deadlines, sticky failure, and EVERY str
   delete streams.talk.error;streams.talk.pollDeadlineAt=new Date().toISOString();assert.equal(monitorStatus(store,account.id,streams).health,'stale');
   delete streams.talk.pollDeadlineAt;for(const invalid of [null,'not-a-date',new Date(Date.now()+1).toISOString()]){streams.talk.lastSuccessAt=invalid;assert.equal(monitorStatus(store,account.id,streams).health,'waiting');}
 });
+
+test('a full sync on an established or previously attempted cursor writes a gap marker before the cursor advances; a first attempt or a covered one does not',async t=>{
+  clock(t);
+  const run=async(stored,responses)=>{
+    const saved=[],polls=[];
+    const driver={storage:{get:async()=>stored,set:async(key,value)=>{saved.push([key,value]);}},client:{request:{request:async()=>5},talk:{sync:options=>{polls.push(options);const r=responses.shift();if(r instanceof Error)throw r;return r;}}}};
+    const {monitor}=fixture(t,driver);
+    for(let i=0;i<4;i++){t.mock.timers.tick(1000);await flush();}
+    monitor.stop();return saved;
+  };
+  const full=revision=>({fullSyncResponse:{nextRevision:revision}});
+  let saved=await run({revision:1n},[full(9n)]);
+  assert.deepEqual(saved.map(s=>s[0]),['gap.talk','monitor.talk']);assert.deepEqual(Object.keys(saved[0][1]),['at']);assert.equal(saved[1][1].revision,9n);
+  saved=await run(undefined,[full(9n)]);assert.deepEqual(saved.map(s=>s[0]),['monitor.talk']);
+  saved=await run({revision:5n},[full(5n)]);assert.deepEqual(saved.map(s=>s[0]),['monitor.talk']);
+  saved=await run(undefined,[Object.assign(new Error('x'),{name:'TimeoutError'}),full(9n)]);assert.deepEqual(saved.map(s=>s[0]),['gap.talk','monitor.talk']);
+});

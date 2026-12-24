@@ -110,7 +110,7 @@ export function createWizard(ctx){
     const a=account(),setup=a?.localSetup,target=root.querySelector('#setup-status');if(!target)return;
     const health={ready:'已就緒',sandbox:'沙盒已啟用，不連線 LINE',waiting:'等待每個接收串流首次成功',initializing:'正在建立接收起點',retrying:'接收串流重試中',stale:staleText(setup?.monitor?.staleAfterMs??a?.monitor?.staleAfterMs),off:'接收已停止',disconnected:'帳號未連線',paused:'AI 存取已暫停',selection_changed:'監控中的聊天室與 AI 授權範圍不一致；請返回確認後按「更新範圍」',unavailable:'受保護的憑證儲存無法使用',profile_conflict:'本機設定檔與此授權不符',endpoint_changed:'閘道連接埠已變更；請停用後重新啟用',disabled:'未啟用、已撤銷或已到期'};
     const fine=setup?.ready||setup?.health==='sandbox',streams=Object.values(setup?.monitor?.streams??{}).filter(s=>s.channel!=='demo');
-    const streamLabel={healthy:'正常',stale:'逾時',waiting:'等待中',initializing:'建立中',retrying:'重試中',disconnected:'未連線',off:'已停止',no_chats:'無聊天室'};
+    const streamLabel={healthy:'正常',stale:'逾時',waiting:'等待中',initializing:'建立中',retrying:'重試中',gap:'可能有漏訊息',disconnected:'未連線',off:'已停止',no_chats:'無聊天室'};
     const html=setup?.phase==='cleanup_required'?`<p class="status-line warn">${icon('alert')}存取已撤銷，但憑證清理未完成。解鎖憑證儲存後再按停用。</p>`:setup?.phase==='enabled'?`<p class="status-line ${fine?'good':'warn'}"><span class="dot ${fine?'good live':'warn'}"></span>${escape(health[setup.health]??setup.health)}</p>${streams.length?`<div class="streams">${streams.map(s=>`<span class="stream" title="最後成功：${escape(s.lastSuccessAt??'尚無紀錄')}"><span class="dot ${s.health==='healthy'?'good':''}"></span>${escape(s.channel==='talk'?'一對一與群組':'OpenChat')} · ${escape(streamLabel[s.health]??s.health)}</span>`).join('')}</div>`:''}`:'';
     if(target.dataset.view!==html){target.innerHTML=html;target.dataset.view=html;}
     const instructions=root.querySelector('#setup-ai-instructions');

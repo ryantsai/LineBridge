@@ -209,7 +209,7 @@ export class Hub {
     const fresh=!this.store.setting(`monitor:${id}`,false),driver=enabled?this.driver(id):this.runtime.get(id)?.driver;
     const revision=previousRevision+1;this.store.setSetting(`monitorRevision:${id}`,revision);
     const r=this.runtime.get(id);if(r)r.monitorStreams=enabled&&account.kind==='demo'?{demo:{channel:'demo',status:'running'}}:{};
-    this.store.setSetting(`monitor:${id}`,enabled);
+    this.store.setSetting(`monitor:${id}`,enabled);if(enabled&&fresh)this.store.setSetting(`talkGap:${id}`,null);
     this.cancelDiscovery(r);
     // Apply the preference immediately (capture obeys it), but serialize worker
     // controls so a delayed start cannot run after a newer stop. Skip controls
@@ -226,6 +226,14 @@ export class Hub {
     if(this.store.setting(`monitorRevision:${id}`,0)===revision)this.scheduleDiscovery(id,true);
     this.store.audit('local-admin','monitor.toggle',id,null,enabled?'enabled':'disabled');
     return monitorStatus(this.store,id,r?.monitorStreams,r?.status??'disconnected');
+  }
+  // The caller names the gap it saw, so a newer one is never dismissed unseen.
+  acknowledgeTalkGap(id,gapAt){
+    const account=this.record(id),current=this.store.setting(`talkGap:${id}`,null);
+    if(typeof gapAt!=='string'||!gapAt)fail(400,'invalid_input','gapAt is required.');
+    if(current&&current!==gapAt)fail(409,'gap_changed','A newer possible gap was detected. Refresh before acknowledging it.');
+    if(current){this.store.setSetting(`talkGap:${id}`,null);this.store.audit('local-admin','monitor.gap-acknowledge',id,null,'ok');}
+    return this.view(account).monitor;
   }
   // A failed receiver update retries on its own bounded backoff (5 s doubling to 60 s)
   // until it succeeds or the connection changes; it does not wait for discovery.

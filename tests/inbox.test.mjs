@@ -53,3 +53,16 @@ test('read permission is checked again after an upstream call finishes',async t=
   const token=hub.createToken({name:'reader',grants:[{accountId:id,read:true,send:false}]}),actor=hub.authenticate(token.token);
   let release;hub.driver(id).read=()=>new Promise(r=>{release=r;});const read=hub.read(actor,id,'demo-group');await new Promise(r=>setImmediate(r));store.revoke(token.id);release({messages:[{id:'private',text:'revoked'}]});await assert.rejects(read,{code:'invalid_token'});
 });
+test('a stored Talk gap marker turns the healthy talk stream into gap, below every active fault, without exposing revisions',t=>{
+  const store=new Store(':memory:');t.after(()=>store.close());
+  const a=store.addAccount('Synthetic LINE status','line','IOSIPAD');
+  store.putChat(a.id,{id:'group',kind:'group',name:'g'});store.designate(a.id,'group',true);store.setSetting(`monitor:${a.id}`,true);
+  const recent=new Date().toISOString(),streams={talk:{status:'polling',lastSuccessAt:recent,ready:true}};
+  assert.equal(monitorStatus(store,a.id,streams).health,'healthy');
+  store.setSetting(`talkGap:${a.id}`,'2026-10-03T00:00:00.000Z');
+  let status=monitorStatus(store,a.id,streams);
+  assert.equal(status.health,'gap');assert.equal(status.streams.talk.health,'gap');assert.equal(status.streams.talk.gapAt,'2026-10-03T00:00:00.000Z');
+  streams.talk.status='retrying';assert.equal(monitorStatus(store,a.id,streams).health,'retrying');streams.talk.status='polling';
+  streams.talk.lastSuccessAt=null;assert.equal(monitorStatus(store,a.id,streams).health,'waiting');
+  assert.equal(monitorStatus(store,a.id,{talk:{...streams.talk,lastSuccessAt:recent}},'error').health,'disconnected');
+});
