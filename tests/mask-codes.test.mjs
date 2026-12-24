@@ -14,7 +14,7 @@ import {normalizeMessage} from '../server/drivers.mjs';
 const masked=text=>maskCodes({text});
 
 test('codes of 4 to 8 digits are masked beside a cue in every supported spelling',()=>{
-  for(const cue of ['驗證碼','认证码','验证码','認證碼','確認碼','校驗碼','動態密碼','一次性密碼','認証コード','認証番号','確認コード','인증번호','OTP','otp','Pin','passcode','one-time password','Verification code','SECURITY CODE','login code','Code','ＯＴＰ'])
+  for(const cue of ['驗證碼','驗証碼','认证码','验证码','認證碼','確認碼','校驗碼','動態密碼','一次性密碼','認証コード','認証番号','確認コード','인증번호','OTP','otp','Pin','passcode','one-time password','Verification code','SECURITY CODE','login code','Code','ＯＴＰ'])
     assert.deepEqual(masked(`${cue}: 123456`),{text:`${cue}: ******`,codesMasked:true},cue);
   for(const [text,expected] of [
     ['您的驗證碼為1234，請勿轉傳','您的驗證碼為****，請勿轉傳'],['驗證碼12345678','驗證碼********'],
@@ -27,9 +27,17 @@ test('codes of 4 to 8 digits are masked beside a cue in every supported spelling
   ])assert.equal(masked(text).text,expected,text);
 });
 
+test('a space-split code is masked when a date or another number follows it',()=>{
+  for(const [text,expected] of [
+    ['Your code is 123 456 2026-12-24 10:30','Your code is *** *** 2026-12-24 10:30'],['驗證碼 123 456 2026/12/24 前有效','驗證碼 *** *** 2026/12/24 前有效'],
+    ['code 123 456 300 seconds left','code *** *** 300 seconds left'],['code 012 345 300 seconds left','code *** *** 300 seconds left'],['驗證碼 １２３ ４５６ 2026-12-24','驗證碼 *** *** 2026-12-24'],
+    ['code 1234 5678 2026-12-24','code **** **** 2026-12-24'],['code 1234 5678 2026.12.24','code **** **** 2026.12.24'],['code 1234 5678 300 seconds left','code **** **** 300 seconds left']
+  ])assert.equal(masked(text).text,expected,text);
+});
+
 test('text without a whole-word cue, and digits that belong to something longer, are left alone',()=>{
   for(const text of ['Order 123456','Meet at 1234 5678','decode 123456','postcodes 123456','décode 123456','spinning 1234','opinion 1234','訂單編號 123456',
-    'code 123','code 123456789','code 1234567890123456','code 1234 5678 9012 3456','code 1234-5678-9012-3456','code 0912-345-678','code 02-1234-5678','code 0800-123456',
+    'code 123','code 123456789','code 1234567890123456','code 1234 5678 9012 3456','code 1234-5678-9012-3456','code 0912-345-678','code 0912 345 678','code 090 1234 5678','code +886 912 345 678','code 02-1234-5678','code 0800-123456',
     'code 1234.56','code 1,234','code 1,234,567','code 123,456.78','code 2026-12-24','code 2026/12/24','code 12.1234.5','code 1-1234.56','code １２３４５６７８９',
     'code https://a.invalid/123456?x=123456','code line://ti/p/123456','code www.a.invalid/123456','code',''
   ]){const message={text};assert.equal(maskCodes(message),message,text);}
@@ -45,7 +53,7 @@ test('every human-readable field shares one cue; identifiers, names and the inpu
 
 test('hostile text is handled in linear time',()=>{
   const started=performance.now();
-  for(const unit of ['1','1 ','12 ','123 ','1-','1.','1,','1,111','123,','1/','://','www.','code','a','驗證','12-3 '])masked(`code ${unit.repeat(100000)}x`);
+  for(const unit of ['1','1 ','12 ','123 ','1234 ','+123 456 ','1-','1.','1,','1,111','123,','1/','://','www.','code','a','驗證','12-3 '])masked(`code ${unit.repeat(100000)}x`);
   assert.ok(performance.now()-started<5000,`${performance.now()-started} ms`);
 });
 

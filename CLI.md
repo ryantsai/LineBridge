@@ -273,7 +273,7 @@ The local dashboard has an optional per-account switch, **遮罩驗證碼**, off
 Masking is a best-effort text rule, not a security boundary:
 
 - It replaces numbers of 4-8 digits, including full-width digits and one split by a single space or hyphen (`123 456`, `G-123456`), only when the same message also contains a cue such as `驗證碼`, `認証コード`, `인증번호`, `OTP`, `PIN`, `passcode` or the whole word `code`.
-- It misses codes with letters, unusual spacing or spelling, codes inside a URL, and codes sent in a different message from the cue. In a message with a cue it can also mask other 4-8 digit numbers, such as a year or an amount without separators. Longer numbers, URLs, decimals and amounts with separators are left alone.
+- It misses codes with letters, unusual spacing or spelling, codes inside a URL, and codes sent in a different message from the cue. In a message with a cue it can also mask other 4-8 digit numbers, such as a year, an amount without separators or part of a spaced phone number (`123 456 7890` looks like a code followed by a number). Longer numbers, URLs that start with a scheme or `www.`, decimals and amounts with separators are left alone where the format makes them clear.
 - It covers message text, card alt text and custom sticker text. Images, voice messages, names, IDs and timestamps are unchanged, and so is anything returned before the switch was turned on.
 - The encrypted archive, the search index and the dashboard keep the original. A client allowed to search can therefore still find a masked message by searching for its digits.
 
