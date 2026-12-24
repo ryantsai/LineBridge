@@ -238,14 +238,14 @@ export class LineDriver {
       return media.kind==='audio'?audioResult(await file.arrayBuffer()):imageResult(await file.arrayBuffer());
     });
   }
-  async sendFlex(chat,input) {
+  async sendFlex(chat,input,beforeDispatch=()=>{}) {
     const payload=validateFlex(input);assertFlexTransport(chat);
     let message;
     try{
       // Same Talk wire contract as pinned SDK LineClient.sendFlex. Flex is
       // natively transport-only; never change account or text E2EE settings.
       // Explicit false also disables the SDK's automatic E2EE retry branch.
-      message=await this.client.talk.sendMessage({to:chat.id,e2ee:false,contentType:'FLEX',contentMetadata:{ALTTEXT:payload.altText,FLEXCONTAINER:JSON.stringify(payload.contents)}});
+      message=await dispatchText(this.client,chat,{to:chat.id,e2ee:false,contentType:'FLEX',contentMetadata:{ALTTEXT:payload.altText,FLEXCONTAINER:JSON.stringify(payload.contents)}},beforeDispatch);
     }catch(error){const code=discoveryErrorCode(error);if(error?.name==='RequestError'&&code!=='protocol_error'&&code!=='UNKNOWN')throw new SendRejectedError(502,'line_send_rejected',`LINE rejected Flex (${code}). No fallback was attempted.`);throw error;}
     if(!message?.id)fail(502,'send_unconfirmed','LINE did not return a message ID. Delivery is unknown; inspect the chat before sending again.');
     return {messageId:String(message.id),timestamp:normalizeMessage(message).timestamp,delivery:'accepted_by_line',protection:'line_transport',notice:'Flex is not Letter Sealed. Acceptance does not prove client rendering or recipient interaction.'};

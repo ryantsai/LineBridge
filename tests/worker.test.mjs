@@ -54,6 +54,22 @@ test('real private pipe waits for parent dispatch authorization and rejects late
   await new Promise(r=>setTimeout(r,70));assert.equal((await worker.call('read',{accountId:'synthetic'})).dispatches,1);
 });
 
+test('real private pipe authorizes Flex dispatch through the driver stub and rejects revoked or expired sends',async t=>{
+  const source=`import {LineDriver} from './server/drivers.mjs';
+    let dispatches=0;
+    LineDriver.prototype.login=async()=>({mid:'synthetic'});
+    LineDriver.prototype.sendFlex=async function(chat,input,beforeDispatch){await new Promise(r=>setTimeout(r,30));await beforeDispatch();dispatches++;return {messageId:'synthetic'};};
+    LineDriver.prototype.read=async()=>({dispatches});
+    await import('./protocol/worker.mjs');`;
+  const store=new Store(':memory:'),worker=new ProtocolWorker(store,new Vault(randomBytes(32),'test'),null);startSource(t,worker,source);
+  t.after(()=>{worker.close();store.close();});
+  const driver=worker.driver({id:'synthetic',device:'IOSIPAD'},{}),chat={id:'synthetic',kind:'direct'};await driver.login(false);
+  let checks=0;assert.equal((await driver.sendFlex(chat,{},()=>{checks++;})).messageId,'synthetic');assert.equal(checks,1);
+  await assert.rejects(driver.sendFlex(chat,{},()=>{throw new Error('revoked');}),{code:'send_authorization_revoked'});
+  await assert.rejects(worker.call('send_flex',{accountId:'synthetic',chat,input:{}},5,undefined,()=>assert.fail('Expired call must not authorize')),{code:'upstream_unavailable'});
+  await new Promise(r=>setTimeout(r,70));assert.equal((await driver.read(chat,1)).dispatches,1);
+});
+
 test('private worker serializes monitor replacement through durable ACKs without blocking login cancellation',async t=>{
   const source=`import {LineDriver} from './server/drivers.mjs';
     import {LiveMonitor} from './protocol/monitor.mjs';
