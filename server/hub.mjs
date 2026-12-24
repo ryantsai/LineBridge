@@ -90,6 +90,7 @@ export class Hub {
       return {...view,...(!active.admin?{permissions:grant}:{})};
     });
   }
+  // The send:true fallback keeps accounts created before Store.addAccount stored this setting unchanged.
   localAccess(id) {this.record(id);return this.store.setting(`localAccess:${id}`,{read:true,send:true});}
   setLocalAccess(id,input) {
     const access=localAccessInput.parse(input);this.record(id);this.store.setSetting(`localAccess:${id}`,access);

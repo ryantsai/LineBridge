@@ -29,8 +29,11 @@ export class Store {
   account(id) { return this.db.prepare('SELECT * FROM accounts WHERE id=?').get(id); }
   addAccount(label, kind, device) {
     const id = randomUUID();
-    this.db.prepare('INSERT INTO accounts(id,label,kind,device,created_at) VALUES(?,?,?,?,?)').run(id,label,kind,device,new Date().toISOString());
-    return this.account(id);
+    return this.transaction(()=>{
+      this.db.prepare('INSERT INTO accounts(id,label,kind,device,created_at) VALUES(?,?,?,?,?)').run(id,label,kind,device,new Date().toISOString());
+      this.setSetting(`localAccess:${id}`,{read:true,send:false});
+      return this.account(id);
+    });
   }
   connect(id, value) { this.db.prepare('UPDATE accounts SET connected=? WHERE id=?').run(value ? 1 : 0,id); }
   removeAccount(id) { this.db.prepare('DELETE FROM accounts WHERE id=?').run(id); }
