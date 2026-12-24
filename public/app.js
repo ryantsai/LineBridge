@@ -456,23 +456,36 @@ async function openTokenScope(id){
   scopeToken=token;$('#token-scope-name').textContent=`權杖：${token.name}`;
   $('#token-scope-list').innerHTML=token.grants.map(g=>{
     const account=state.accounts.find(a=>a.id===g.accountId),chats=(scopeChats.get(g.accountId)??[]).filter(c=>c.enabled||g.chatIds?.includes(c.id));
-    const checked=c=>g.chatIds?g.chatIds.includes(c.id):!!c.enabled;
+    const listed=ids=>c=>ids?ids.includes(c.id):!!c.enabled,sendIds=g.sendChatIds??g.chatIds,sendChats=(scopeChats.get(g.accountId)??[]).filter(c=>c.enabled||sendIds?.includes(c.id));
+    const picks=(list,name,checked)=>list.map(c=>`<label class="pick"><input type="checkbox" ${name}="${escape(c.id)}" ${checked(c)?'checked':''}><span class="pick-main"><strong>${escape(chatName(c))}</strong><small><span class="tag">${escape(nice(c.kind))}</span>${c.enabled?'':'<span class="tag">未開放</span>'}<code>${escape(c.id)}</code></small></span></label>`).join('');
     return `<div class="token-scope-account" data-scope-account="${escape(g.accountId)}"><div class="grant-row"><div><strong>${escape(account?accountName(account):'已移除帳號')}</strong><small>${chats.filter(c=>c.enabled).length} 個開放聊天室</small></div><div class="grant-options"><label class="switch-label"><input type="checkbox" class="switch" name="read" ${g.read?'checked':''}>讀取</label><label class="switch-label"><input type="checkbox" class="switch" name="send" ${g.send?'checked':''}>傳送</label></div></div>
       <div class="segmented wide" role="radiogroup" aria-label="聊天室範圍"><label><input type="radio" name="scope-${escape(g.accountId)}" value="all" ${g.chatIds?'':'checked'}><span>所有開放聊天室</span></label><label><input type="radio" name="scope-${escape(g.accountId)}" value="selected" ${g.chatIds?'checked':''}><span>指定聊天室</span></label></div>
       <p class="dialog-note" data-scope-all ${g.chatIds?'hidden':''}>包含日後開放給 AI 的聊天室。之後若要新增聊天室，請先改為「指定聊天室」。</p>
-      <div class="picker-list" data-scope-chats ${g.chatIds?'':'hidden'}>${chats.length?chats.map(c=>`<label class="pick"><input type="checkbox" data-scope-chat="${escape(c.id)}" ${checked(c)?'checked':''}><span class="pick-main"><strong>${escape(chatName(c))}</strong><small><span class="tag">${escape(nice(c.kind))}</span>${c.enabled?'':'<span class="tag">未開放</span>'}<code>${escape(c.id)}</code></small></span></label>`).join(''):'<p class="muted">尚無開放給 AI 的聊天室。</p>'}</div></div>`;
+      <div class="picker-list" data-scope-chats ${g.chatIds?'':'hidden'}>${chats.length?picks(chats,'data-scope-chat',listed(g.chatIds)):'<p class="muted">尚無開放給 AI 的聊天室。</p>'}</div>
+      <div class="field" data-send-scope><span>傳送範圍</span><div class="segmented wide" role="radiogroup" aria-label="傳送範圍"><label><input type="radio" name="send-scope-${escape(g.accountId)}" value="same" ${g.sendChatIds?'':'checked'}><span>與讀取相同</span></label><label><input type="radio" name="send-scope-${escape(g.accountId)}" value="send-selected" ${g.sendChatIds?'checked':''}><span>指定聊天室</span></label></div>
+      <div class="picker-list" role="group" aria-label="可傳送的聊天室" data-send-chats>${picks(sendChats,'data-send-chat',listed(sendIds))}<p class="muted" data-send-empty>請先選擇可讀取的聊天室。</p></div></div></div>`;
   }).join('');
-  document.querySelectorAll('[data-scope-account]').forEach(row=>row.querySelectorAll('input[type=radio]').forEach(input=>input.addEventListener('change',()=>{const all=row.querySelector('input[value=all]').checked;row.querySelector('[data-scope-all]').hidden=!all;row.querySelector('[data-scope-chats]').hidden=all;})));
+  document.querySelectorAll('[data-scope-account]').forEach(row=>{syncScope(row);row.addEventListener('change',()=>syncScope(row));});
   $('#token-scope-dialog').showModal();
+}
+// Only chats the token can read are offered for sending; a hidden choice is never submitted.
+function syncScope(row){
+  const on=selector=>row.querySelector(selector).checked,all=on('input[value=all]'),readable=[...row.querySelectorAll('[data-scope-chat]:checked')].map(e=>e.getAttribute('data-scope-chat'));
+  row.querySelector('[data-scope-all]').hidden=!all;row.querySelector('[data-scope-chats]').hidden=all;
+  row.querySelector('[data-send-scope]').hidden=!on('[name=send]');row.querySelector('[data-send-chats]').hidden=on('input[value=same]');
+  let shown=0;for(const e of row.querySelectorAll('[data-send-chat]')){const show=all||readable.includes(e.getAttribute('data-send-chat'));e.closest('label').hidden=!show;if(show)shown++;}
+  row.querySelector('[data-send-empty]').hidden=shown>0;
+}
+function scopeGrant(row){
+  const on=selector=>row.querySelector(selector).checked,ids=name=>[...row.querySelectorAll(`[${name}]:checked`)].filter(e=>!e.closest('label').hidden).map(e=>e.getAttribute(name)),send=on('[name=send]');
+  return {accountId:row.dataset.scopeAccount,read:on('[name=read]'),send,...(on('input[value=all]')?{}:{chatIds:ids('data-scope-chat')}),...(send&&!on('input[value=same]')?{sendChatIds:ids('data-send-chat')}:{})};
 }
 $('#token-scope-form').addEventListener('submit',event=>{event.preventDefault();action(async()=>{
   const token=scopeToken;if(!token)return;
-  const grants=[...document.querySelectorAll('[data-scope-account]')].map(row=>{
-    const all=row.querySelector('input[value=all]').checked,chatIds=[...row.querySelectorAll('[data-scope-chat]:checked')].map(e=>e.dataset.scopeChat);
-    return {accountId:row.dataset.scopeAccount,read:row.querySelector('[name=read]').checked,send:row.querySelector('[name=send]').checked,...(all?{}:{chatIds})};
-  }).filter(g=>g.read||g.send);
+  const grants=[...document.querySelectorAll('[data-scope-account]')].map(scopeGrant).filter(g=>g.read||g.send);
   if(!grants.length)throw new Error('至少需保留一個帳號的讀取或傳送權限；若要停用，請撤銷權杖。');
   if(grants.some(g=>g.chatIds&&!g.chatIds.length))throw new Error('「指定聊天室」至少需選擇一個聊天室；若要移除帳號權限，請關閉讀取與傳送。');
+  if(grants.some(g=>g.sendChatIds&&!g.sendChatIds.length))throw new Error('傳送範圍的「指定聊天室」至少需選擇一個聊天室；若不允許傳送，請關閉傳送。');
   const chatLabel=(accountId,chatId)=>{const c=scopeChats.get(accountId)?.find(c=>c.id===chatId);return c?chatName(c):chatId;};
   try{
     const result=await saveTokenScope({token,grants,request:api,names:{accountName:id=>{const a=state.accounts.find(a=>a.id===id);return a?accountName(a):'已移除帳號';},chatName:chatLabel}});

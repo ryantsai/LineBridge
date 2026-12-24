@@ -56,6 +56,7 @@ export function createApps({hub,tunnels,root,adminPort=3210,gatewayPort=3211,clo
     if(!['GET','HEAD'].includes(req.method) && (req.headers['x-line-bridge']!=='dashboard' || !req.headers.origin))return res.status(403).json({error:'origin_required'});
     next();
   });
+  admin.use('/admin/tokens',express.json({limit:'1mb'})); // A scope edit carries up to four 1000-chat lists per account.
   admin.use(express.json({limit:'32kb'}));
   admin.use(admission); // An admitted request may still have been reading its body.
   admin.get(CALLBACK,asyncRoute(async(req,res)=>{

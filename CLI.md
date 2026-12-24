@@ -270,6 +270,8 @@ linebridge search --profile work --query "meeting" --end-time "2026-10-07T00:00:
 
 Sending requires the user's explicit authorization, send permission, a designated chat, an explicit account/chat and a caller-supplied idempotency key. There is no implicit destination, auto-generated key, retry or batch send.
 
+A token may send to fewer chats than it can read. In `accounts`, `permissions.sendChatIds` lists the only chats it can send to; when absent, sending follows the read scope (`permissions.chatIds`, or every designated chat), and an empty list allows no sends. A send outside that list fails with `scope_denied` (exit 4) before dispatch.
+
 ```sh
 linebridge send --profile work --account ACCOUNT_ID --chat CHAT_ID --key request-20261003-001 --text-file message.txt
 your-message-source | linebridge send --profile work --account ACCOUNT_ID --chat CHAT_ID --key request-20261003-002 --stdin
