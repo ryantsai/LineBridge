@@ -13,12 +13,12 @@ import {ChatAccess} from '../server/chat-access.mjs';
 import {createApps} from '../server/app.mjs';
 import {toggleChatAccess} from '../public/chat-access.js';
 
-async function fixture(t,{path=':memory:',enroll=true}={}){
+async function fixture(t,{path=':memory:',enroll=true,send=true}={}){
   const store=new Store(path),vault=new Vault(randomBytes(32),'synthetic'),hub=new Hub(store,vault);
   const items=new Map(),credentials={protection:'synthetic',creates:0,async create(profile,url,value){this.creates++;items.set(profile,{url,...value});},async get(profile){if(!items.has(profile))throw Error('locked');return items.get(profile);},async forget(profile){items.delete(profile);}};
   const setup=new LocalSetup(hub,{credentials}),access=new ChatAccess(setup,{ownershipTimeoutMs:20});
   const {id}=await hub.addAccount({label:'Synthetic',kind:'demo'});
-  if(enroll)await setup.enable(id,{chatIds:['demo-group'],read:true,send:true,confirmed:true});
+  if(enroll)await setup.enable(id,{chatIds:['demo-group'],read:true,send,confirmed:true});
   t.after(()=>{hub.close();store.close();});
   const preview=(chat='demo-openchat')=>access.preview(id,chat),apply=(enabled,chat='demo-openchat',extra={})=>access.apply(id,chat,{enabled,confirmed:true,snapshot:preview(chat).snapshot},extra);
   return {store,hub,setup,credentials,items,access,id,preview,apply,vault};
@@ -35,6 +35,22 @@ test('toggle synchronizes only the selected chat and existing managed credential
   assert.equal(f.store.token(record.tokenId).hash,token.hash);assert.equal(f.store.token(record.tokenId).expires_at,token.expires_at);assert.equal(f.credentials.creates,1);assert.deepEqual(await f.credentials.get(record.profile),credential);assert.deepEqual(f.store.token(other.id).grants,other.grants);
   assert.doesNotMatch(JSON.stringify([on,f.store.audits()]),new RegExp(credential.token));
   await f.apply(true);assert.equal(f.preview().permissions.read,true);
+});
+
+test('chat toggles and scope updates work for a read-only profile without granting or claiming send access',async t=>{
+  const f=await fixture(t,{send:false}),record=f.setup.record(f.id),grant=()=>f.store.token(record.tokenId).grants[0],actor=f.hub.authenticate((await f.credentials.get(record.profile)).token);
+  assert.equal(f.preview().managed,true);assert.equal(f.preview().profileSend,false);assert.deepEqual(f.preview('demo-group').permissions,{read:true,send:false});
+  const on=await f.apply(true);assert.deepEqual(on.permissions,{read:true,send:false});assert.equal(grant().send,false);
+  assert.ok(f.store.audits().some(a=>a.action==='chat.access'&&a.outcome==='monitor+local-read'));
+  await f.hub.read(actor,f.id,'demo-openchat');await assert.rejects(f.hub.send(actor,f.id,'demo-openchat','synthetic denied','read-only-toggle'),{code:'scope_denied'});
+  await f.access.applyScope(f.id,{chatIds:['demo-openchat'],currentChatIds:f.setup.record(f.id).chatIds,autoMonitorNewChats:false,confirmed:true});
+  assert.deepEqual(grant(),{accountId:f.id,read:true,send:false,chatIds:['demo-openchat'],localOnly:true});
+  let message;const respond=async()=>new Response(JSON.stringify(f.preview('demo-group')),{headers:{'Content-Type':'application/json'}});
+  await toggleChatAccess({accountId:f.id,chatId:'demo-group',enabled:true,fetcher:respond,confirm:text=>{message=text;return false;}});
+  assert.match(message,/允許本機 AI 讀取？/);assert.doesNotMatch(message,/傳送/);
+  f.store.revoke(record.tokenId);assert.equal(f.preview('demo-group').managed,false);
+  await toggleChatAccess({accountId:f.id,chatId:'demo-group',enabled:false,fetcher:respond,confirm:text=>{message=text;return false;}});
+  assert.match(message,/移除此聊天的本機 AI 存取權限？/);assert.doesNotMatch(message,/讀取|傳送/);
 });
 
 test('missing, revoked, expired, malformed and locked profiles never gain access; OFF still denies access',async t=>{

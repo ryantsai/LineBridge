@@ -31,6 +31,9 @@ test('local instructions explain explicitly confirmed automatic room scope witho
   assert.ok(automatic.includes('已確認自動監控之後新發現的一對一、群組與 OpenChat'));
   assert.ok(automatic.includes('請使用 chats 查詢最新授權範圍'));assertPolicies(automatic);
   assert.ok(!localCliInstructions(account).includes('已確認自動監控'));
+  const readOnly=localCliInstructions({...account,localSetup:{...account.localSetup,autoMonitorNewChats:true,permissions:{read:true,send:false}}});
+  assert.ok(readOnly.includes('這個設定檔只有讀取權限，不能傳送訊息'));assert.ok(readOnly.includes('這些聊天室會加入唯讀授權'));assertPolicies(readOnly);
+  assert.ok(automatic.includes('讀取 + 傳送授權'));assert.ok(!automatic.includes('只有讀取權限'));
 });
 
 test('missing or unusable health thresholds require a fresh response instead of an invented default',()=>{
