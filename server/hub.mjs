@@ -210,6 +210,8 @@ export class Hub {
     const revision=previousRevision+1;this.store.setSetting(`monitorRevision:${id}`,revision);
     const r=this.runtime.get(id);if(r)r.monitorStreams=enabled&&account.kind==='demo'?{demo:{channel:'demo',status:'running'}}:{};
     this.store.setSetting(`monitor:${id}`,enabled);
+    // false marks a start not yet confirmed; coverage begins when the receiver really starts, possibly at a later reconnect.
+    if(fresh||!enabled)this.store.setSetting(`monitorSince:${id}`,enabled?false:null);
     this.cancelDiscovery(r);
     // Apply the preference immediately (capture obeys it), but serialize worker
     // controls so a delayed start cannot run after a newer stop. Skip controls
@@ -217,11 +219,12 @@ export class Hub {
     const prior=this.monitorQueues.get(id),job=(prior??Promise.resolve()).catch(()=>{}).then(async()=>{
       if(this.stopping||this.runtime.get(id)!==r||r?.status!=='connected'||this.store.setting(`monitorRevision:${id}`,0)!==revision)return;
       if(enabled)await driver.startMonitor?.(this.store.chats(id).filter(c=>c.enabled),fresh,refreshIntervalSeconds(this.store)*1000);else if(driver?.ready)await driver.stopMonitor?.();
+      if(enabled&&this.store.setting(`monitorSince:${id}`,null)===false&&this.store.setting(`monitorRevision:${id}`,0)===revision)this.store.setSetting(`monitorSince:${id}`,new Date().toISOString());
     });this.monitorQueues.set(id,job);
     try{await job;}
     // Only a start refused on a live connection turns the choice off. A failed restore or a lost
     // worker keeps it, so the reconnect that follows restores monitoring.
-    catch(error){if(!restore&&!this.stopping&&this.runtime.get(id)===r&&r?.status==='connected'&&this.store.setting(`monitorRevision:${id}`,0)===revision)this.store.setSetting(`monitor:${id}`,false);throw error;}
+    catch(error){if(!restore&&!this.stopping&&this.runtime.get(id)===r&&r?.status==='connected'&&this.store.setting(`monitorRevision:${id}`,0)===revision){this.store.setSetting(`monitor:${id}`,false);this.store.setSetting(`monitorSince:${id}`,null);}throw error;}
     finally{if(this.monitorQueues.get(id)===job)this.monitorQueues.delete(id);}
     if(this.store.setting(`monitorRevision:${id}`,0)===revision)this.scheduleDiscovery(id,true);
     this.store.audit('local-admin','monitor.toggle',id,null,enabled?'enabled':'disabled');
