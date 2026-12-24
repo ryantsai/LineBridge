@@ -245,3 +245,26 @@ test('removing a room resets its stored cursor, so a first selection after resta
   restarted.update([chat('a'),chat('b')]);await flush();await tick(t,250);
   assert.deepEqual(tokens,[null,'b-boundary']);assert.deepEqual(captured,[]);assert.deepEqual(f.durable.get('monitor.square:b'),{syncToken:'b-ready',ready:true});
 });
+
+// Only the wall clock steps back (NTP correction, manual change); timers keep running.
+function rollBack(t,ms){const now=Date.now;t.mock.method(Date,'now',()=>now.call(Date)-ms);}
+test('a wall clock stepped back during the interval wait does not stall the OpenChat feed',async t=>{
+  const f=fixture(t,{ids:['a']});await flush();await tick(t,500);const before=f.feeds.length;
+  rollBack(t,3600000);await tick(t,500);
+  assert.equal(f.feeds.length,before+1);
+  await tick(t,1000);assert.equal(f.feeds.length,before+2);
+});
+test('an interval change after a backward clock step waits no longer than the new interval',async t=>{
+  const f=fixture(t,{ids:['a'],interval:60000});await flush();const before=f.feeds.length;
+  rollBack(t,3600000);f.monitor.setRefreshInterval(3000);await flush();
+  await tick(t,3000);assert.equal(f.feeds.length,before+1);
+});
+test('a backward clock step cannot extend one room backoff or postpone reconciliation',async t=>{
+  let fail=true;const f=fixture(t,{ids:['a'],room:(_o,n)=>{if(fail)throw new Error('synthetic');return {events:[],syncToken:`a-${n}`};}});
+  await flush();assert.equal(f.monitor.pollStates.get('a').status,'retrying');
+  fail=false;rollBack(t,3600000);await tick(t,1000);await tick(t,1000);await tick(t,1000);
+  assert.equal(f.monitor.pollStates.get('a').status,'running');const recovered=f.hydrates.length;
+  rollBack(t,3600000);await tick(t,1000);
+  assert.equal(f.hydrates.length,recovered+1,'a step past the reconciliation period reconciles once');
+  await tick(t,1000);await tick(t,1000);assert.equal(f.hydrates.length,recovered+1);
+});

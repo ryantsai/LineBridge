@@ -55,8 +55,10 @@ export class LiveMonitor {
   async waitForNextPoll(signal,{jitter=false}={}){
     const since=Date.now(),factor=jitter?0.8+0.4*this.pollJitter():1;
     while(!signal.aborted){
-      const remaining=Math.round(this.refreshIntervalMs*factor)-(Date.now()-since);if(remaining<=0)return;
-      await pause(remaining,AbortSignal.any([signal,this.intervalChanged.signal]));
+      // The wall clock can step back mid-wait: a completed pause ends the wait, and
+      // only an interval change re-measures it, never beyond the full interval.
+      const changed=this.intervalChanged.signal,remaining=Math.round(this.refreshIntervalMs*factor)-Math.max(0,Date.now()-since);if(remaining<=0)return;
+      await pause(remaining,AbortSignal.any([signal,changed]));if(!changed.aborted)return;
     }
   }
   update(chats){

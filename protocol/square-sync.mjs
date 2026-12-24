@@ -30,7 +30,7 @@ export function squareEventRooms(events,rooms){
 }
 
 export class SquareRoom {
-  constructor(id,{fresh=false}={}){this.id=id;this.fresh=fresh;this.active=true;this.abort=new AbortController();this.initialized=false;this.baseline=true;this.recovery=true;this.page=0;this.lastReconcile=0;this.retries=0;this.retryAt=0;}
+  constructor(id,{fresh=false}={}){this.id=id;this.fresh=fresh;this.active=true;this.abort=new AbortController();this.initialized=false;this.baseline=true;this.recovery=true;this.page=0;this.lastReconcile=0;this.retries=0;this.retryAt=0;this.retryInMs=0;}
   stop(){this.active=false;this.abort.abort();}
   async drain(monitor,signal,{shared=false}={}){
     signal=AbortSignal.any([signal,this.abort.signal]);
@@ -94,7 +94,8 @@ function accountWide(error){
   const meta=rpcDiagnostic(error),code=error?.data?.errorCode??error?.data?.code;
   return meta.httpStatus===429||meta.retryAfterMs!==undefined||[401,403].includes(meta.httpStatus)||error?.name==='ClientClosed'||code==='AUTHENTICATION_FAILURE'||accountDiagnostic(error).kind==='auth';
 }
-const due=room=>!(room.retryAt>Date.now());
+// More time left than the whole backoff means the wall clock stepped back.
+const due=room=>{const left=room.retryAt-Date.now();return left<=0||left>room.retryInMs;};
 
 // One account feed; at most two room hydration requests concurrently. A batch
 // stays uncommitted until every healthy target finishes durable catch-up. A room
@@ -118,7 +119,7 @@ export class SquareSync {
     if(!this.task)this.task=this.run();
   }
   isolate(room,error,stage,started,timeoutMs){
-    const m=this.monitor,retryInMs=m.retryDelay(room.retries++,error);room.recovery=true;room.retryAt=Date.now()+retryInMs;
+    const m=this.monitor,retryInMs=m.retryDelay(room.retries++,error);room.recovery=true;room.retryInMs=retryInMs;room.retryAt=Date.now()+retryInMs;
     if(room.active&&this.rooms.get(room.id)===room)m.status(room.id,'retrying','monitor_poll_failed',false,{diagnostic:m.diagnostic(error,stage,Date.now()-started,timeoutMs,retryInMs)});
   }
   async hydrate(targets,signal){
@@ -157,7 +158,7 @@ export class SquareSync {
           const response=page(await m.request(signal,()=>m.driver.client.square.fetchMyEvents({limit:100,...cursor})));
           signal.throwIfAborted();
           const mentioned=squareEventRooms(response.events,this.rooms),targets=new Set();
-          for(const room of this.rooms.values())if(due(room)&&(room.recovery||!room.initialized||room.baseline||mentioned.has(room.id)||Date.now()-room.lastReconcile>=SQUARE_RECONCILE_MS))targets.add(room);
+          for(const room of this.rooms.values())if(due(room)&&(room.recovery||!room.initialized||room.baseline||mentioned.has(room.id)||Math.abs(Date.now()-room.lastReconcile)>=SQUARE_RECONCILE_MS))targets.add(room);
           pending={response,targets,rooms:[...this.rooms.values()]};
         }
         // A selection change can interrupt hydration while retaining the account
