@@ -383,27 +383,29 @@ export class Hub {
   }
   cleanExpired() {
     if(this.stopping||this.retentionJob)return;
+    // A limit confirmed from now on belongs to its own queued clean-up.
+    const limits=this.store.accounts().map(a=>[a.id,retentionDays(this.store,a.id)]);
     return this.cleanupQueue(async()=>{
       let limited=false;
-      for(const {id} of this.store.accounts()){
+      for(const [id,days] of limits){
         if(this.stopping)return;
-        const days=retentionDays(this.store,id);if(!days)continue;
+        if(!days)continue;
         limited=true;await this.expire(id,days,'system',retentionCutoff(days),Number.MAX_SAFE_INTEGER);
       }
-      if(limited&&!this.stopping)this.store.tryTruncateWal();
+      if(limited&&!this.stopping)this.store.withoutWaiting(()=>this.store.truncateWal());
     });
   }
   // After every pause the store may be closing or the limit changed: either ends this run.
   async expire(id,days,actor,before,sequence) {
-    let run={deleted:0};
+    const write=job=>actor==='system'?this.store.withoutWaiting(job):job();let run={deleted:0};
     try{
       do{
         if(this.stopping||retentionDays(this.store,id)!==days)return {deleted:run.deleted,complete:false};
-        run=this.store.purgeExpired(id,before,sequence,RETENTION_BATCH,actor,run);
+        run=write(()=>this.store.purgeExpired(id,before,sequence,RETENTION_BATCH,actor,run));
         if(run.changes)await pause(RETENTION_PAUSE_MS);
       }while(run.changes===RETENTION_BATCH);
       return {deleted:run.deleted,complete:true};
-    }catch{quietly(()=>this.store.audit(actor,'archive.retention-cleanup',id,null,'failed',{failureKind:'storage'}));return {deleted:run.deleted,complete:false};}
+    }catch{quietly(()=>write(()=>this.store.audit(actor,'archive.retention-cleanup',id,null,'failed',{failureKind:'storage'})));return {deleted:run.deleted,complete:false};}
   }
   // Optional filters: query is a case-insensitive (NFKC) name substring; kind is direct, group or openchat.
   chats(actor,id,{query,kind}={}) {

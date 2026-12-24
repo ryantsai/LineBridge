@@ -43,8 +43,8 @@ export class Store {
   // The deletion is already committed when the WAL is truncated, so a busy or failed
   // checkpoint returns false (old ciphertext may remain on disk) instead of throwing.
   truncateWal() { try{return this.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy===0;}catch{return false;} }
-  // For background work: gives up at once instead of blocking the service on another program's lock.
-  tryTruncateWal() { const {timeout}=this.db.prepare('PRAGMA busy_timeout').get();this.db.exec('PRAGMA busy_timeout=0');try{return this.truncateWal();}finally{this.db.exec(`PRAGMA busy_timeout=${timeout}`);} }
+  // For synchronous background work: gives up at once instead of blocking the service on another program's lock.
+  withoutWaiting(job) { const {timeout}=this.db.prepare('PRAGMA busy_timeout').get();this.db.exec('PRAGMA busy_timeout=0');try{return job();}finally{this.db.exec(`PRAGMA busy_timeout=${timeout}`);} }
   removeAccount(id) { this.db.prepare('DELETE FROM accounts WHERE id=?').run(id);return this.truncateWal(); }
   archived(account,chat) { return {...this.db.prepare('SELECT COUNT(*) AS messages,COALESCE(MAX(seq),0) AS sequence FROM messages WHERE account_id=? AND chat_id=?').get(account,chat)}; }
   expired(account,before,sequence=Number.MAX_SAFE_INTEGER) { return {...this.db.prepare(`SELECT COUNT(*) AS messages,COALESCE(MAX(seq),0) AS sequence FROM messages WHERE ${EXPIRED}`).get(account,before,sequence)}; }

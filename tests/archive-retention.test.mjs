@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {DatabaseSync} from 'node:sqlite';
 import {createServer} from 'node:net';
-import {resolve} from 'node:path';
+import {join,resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import vm from 'node:vm';
 import {Store} from '../server/store.mjs';
@@ -110,6 +113,29 @@ test('batches stay small, runs never overlap, and a new setting stops the runnin
   const saved=await hub.setRetention(id,{retentionDays:5,...confirmation(preview)});await active;
   assert.equal(saved.deleted,151);assert.deepEqual(ids(id),['arrived','unseen']);
   assert.equal(audits('archive.retention-cleanup')[0].details.deletedMessages,151,'one record per run, not per batch');
+});
+
+test('a running clean-up leaves a limit confirmed meanwhile to its own confirmed deletion',async t=>{
+  const {store,hub,account,add,at,ids,audits,set}=await setup(t),first=await account(),second=await account();
+  for(let i=0;i<150;i++)add(first,`first-${i}`,50);add(second,'shown',50);set(first,30);
+  const [busy,later]=store.accounts()[0].id===first?[first,second]:[second,first];
+  if(busy!==first){set(first,0);set(second,30);for(let i=0;i<150;i++)add(second,`second-${i}`,50);}
+  const before=ids(later).length,running=hub.cleanExpired(),preview=hub.retentionPreview(later,30);assert.equal(preview.messages,before);
+  const saving=hub.setRetention(later,{retentionDays:30,...confirmation(preview)});add(later,'unseen');at(later,'unseen',new Date(Date.now()-40*DAY).toISOString());
+  assert.equal((await saving).deleted,before);await running;assert.deepEqual(ids(later),['unseen']);
+  assert.deepEqual(audits('archive.retention-cleanup').filter(row=>row.account_id===later).map(row=>row.actor),['local-admin']);
+});
+
+test('the background clean-up never waits for another program holding the database',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'linebridge-retention-')),path=join(dir,'test.sqlite');
+  const store=new Store(path),hub=new Hub(store,new Vault(randomBytes(32),'test')),other=new DatabaseSync(path);
+  t.after(async()=>{other.close();await hub.drain();store.close();await rm(dir,{recursive:true,force:true});});
+  const {id}=await hub.addAccount({label:'Retention sandbox',kind:'demo'});hub.designate(id,'demo-group',true);await hub.monitor(id,true);
+  hub.capture(id,'demo-group',{id:'old',senderId:'s',text:'x',timestamp:null});store.db.prepare('UPDATE messages SET at=?').run(new Date(Date.now()-40*DAY).toISOString());store.setSetting(`archiveRetentionDays:${id}`,30);
+  other.exec('BEGIN IMMEDIATE');assert.equal(count(store,'messages'),1);const start=performance.now();await hub.cleanExpired();const waited=performance.now()-start;other.exec('ROLLBACK');
+  assert.ok(waited<1000,`blocked for ${Math.round(waited)} ms`);assert.equal(count(store,'messages'),1);
+  assert.equal(store.db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+  await hub.cleanExpired();assert.equal(count(store,'messages'),0);
 });
 
 test('drain waits for the running batch and stops before the store closes',async t=>{
