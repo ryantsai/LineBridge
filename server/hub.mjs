@@ -377,12 +377,12 @@ export class Hub {
         this.authorize(actor,id,'read',chatId);
         const {cursors={},...page}=result;result=page;
         if(!cursor){
-          const unique=new Map(result.messages.map(m=>[m.id,m]));
-          for(const message of inboxMessages(this.store,this.vault,id,chatId,limit))if(!unique.has(message.id))unique.set(message.id,message);
-          const merged=[...unique.values()].sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp)));
+          const upstream=new Set(result.messages.map(m=>m.id)),local=inboxMessages(this.store,this.vault,id,chatId,limit).filter(m=>!upstream.has(m.id));
+          // On equal timestamps the archived copy goes first, so trimming drops it before an upstream message.
+          const merged=[...local,...result.messages].sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp)));
           // Messages captured during the read can push upstream ones off the page, so page back from the oldest
           // upstream message kept. If they would fill the page, leave them to the next read instead of a gap.
-          const newest=merged.findLastIndex(m=>cursors[m.id]),end=newest<0||merged.length-newest<=limit?merged.length:newest+1;
+          const newest=Object.keys(cursors).length?merged.findLastIndex(m=>upstream.has(m.id)):-1,end=newest<0||merged.length-newest<=limit?merged.length:newest+1;
           result.messages=merged.slice(Math.max(0,end-limit),end);
           const oldest=result.messages.find(m=>cursors[m.id]);if(oldest)result.cursor=cursors[oldest.id];
         }

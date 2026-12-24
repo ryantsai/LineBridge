@@ -51,6 +51,17 @@ test('messages captured while a history page loads never push older messages out
   }
 });
 
+test('a first history page keeps the newest upstream messages when the archive has a tie or LINE omits a token',async t=>{
+  const at=(n,ms)=>({id:`m${n}`,text:`text ${n}`,timestamp:new Date(1700000000000+ms).toISOString()});
+  for(const [limit,archived,page,expected] of [
+    [2,at(3,1),{messages:[at(4,1),at(5,2)],cursors:{m1:'at-1',m2:'at-2',m3:'at-3',m4:'at-4',m5:'at-5'},cursor:'at-4'},[['m4','m5'],'at-4']],
+    [1,at(1,1),{messages:[at(2,2)],cursors:{m1:'at-1'},cursor:'end'},[['m2'],'end']]
+  ]){
+    const f=await fixture(t);f.driver.read=async()=>page;f.hub.setOpenchatHistory(f.id,{enabled:true});f.hub.store.db.exec('DELETE FROM messages');f.hub.capture(f.id,f.open,archived);
+    const result=await f.hub.read(adminActor,f.id,f.open,limit);assert.deepEqual([result.messages.map(m=>m.id),result.cursor],expected);
+  }
+});
+
 async function fixture(t){
   const store=new Store(':memory:'),reads=[];
   const driver={ready:false,
@@ -62,7 +73,7 @@ async function fixture(t){
   hub.addChat(id,{id:open,name:'Open',kind:'openchat'});hub.addChat(id,{id:group,name:'Group',kind:'group'});
   hub.designate(id,open,true);hub.designate(id,group,true);
   store.setSetting(`monitor:${id}`,true);hub.capture(id,open,{id:'captured',text:'synthetic capture',timestamp:'2026-01-02T00:00:00.000Z'});
-  return {hub,reads,id,open,group};
+  return {hub,driver,reads,id,open,group};
 }
 test('OpenChat history stays off until the user opts in, without contacting LINE or presenting the archive as a refresh',async t=>{
   const {hub,reads,id,open,group}=await fixture(t);
