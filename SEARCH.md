@@ -1,6 +1,6 @@
 # Persistent message search
 
-LineBridge stores every successfully captured message from **monitored, designated chats** in the local SQLite database. There is no count or age retention limit. Disabling monitoring stops new captures; removing a chat designation keeps its archive but immediately removes AI access to it. Removing an account deletes that account's messages and index entries. The local administrator can also [delete one chat's archive](#deleting-one-chats-archive).
+LineBridge stores every successfully captured message from **monitored, designated chats** in the local SQLite database. By default there is no age limit; an administrator can set [how many days each account's messages are kept](#archive-retention-limit). There is no count limit. Disabling monitoring stops new captures; removing a chat designation keeps its archive but immediately removes AI access to it. Removing an account deletes that account's messages and index entries. The local administrator can also [delete one chat's archive](#deleting-one-chats-archive).
 
 Account removal also overwrites the deleted ciphertext in `bridge.sqlite` and empties its WAL. This is complete only for messages archived since this behavior was added: SQLite may already have left fragments of older messages in unused space, even if they were never deleted, and removal does not find those. If another program holds the database open, the removal still succeeds, but the dashboard warns that old ciphertext may remain until that program closes and LineBridge restarts. Removal also does not clean residue from earlier deletions, copies or backups of the data directory, or `backups/before-archive-*.sqlite` snapshots. Keyed index fragments of removed messages are no longer searchable, but can remain in the index until SQLite merges its segments. Overwriting works at the database-file level; it cannot erase older blocks kept by an SSD or by filesystem snapshots.
 
@@ -11,6 +11,20 @@ The monitor waits for the message and its index to commit before acknowledging c
 In the dashboard, open a chat under **聊天室** and choose **刪除本機封存**. It works whether or not the chat is designated or the account connected. The dialog shows the chat name and message count; confirming permanently deletes the messages counted there, while messages that arrive afterwards stay. Only a local administrator can do this: the gateway API, MCP and CLI have no delete operation. The deletion affects neither LINE nor existing backups, and the disk-residue behavior and limits described above for account removal apply here too.
 
 LineBridge keeps the account, chat and message ID of each deleted message, without its text, sender or time, so a replay, refresh or later monitoring cannot archive it again. These records are removed with the account. Reads that show live messages straight from LINE may still show a deleted message, but do not store it. Deleting changes no designation, grant, receiver cursor or send receipt, and sequence numbers are never reused; `monitor.lastSequence` is the newest remaining message, so it can decrease. The audit log records the account, chat, outcome and number deleted.
+
+## Archive retention limit
+
+Under **監控**, **封存保留 … 天** sets how many days the selected account's archived messages are kept: a whole number from 0 to 3650. The default, 0, keeps everything, and so does a stored value that cannot be read or is invalid. Age counts from when the message was **archived on this computer** (`receivedAt` in events), not from LINE's message time, which can be missing.
+
+Turning the limit on or shortening it first shows how many messages it would delete now. Confirming saves it and deletes only the messages counted there; if the archive or the limit has changed, or the preview is over an hour old, the change is refused and you preview again. Raising the limit or setting 0 needs no confirmation and deletes nothing. **Back up the data directory first: deletion cannot be undone and later runs do not ask again.**
+
+While the service runs, it then deletes expired messages by itself for every account with a limit, connected or not: first one hour after start, then hourly, in small batches. Setting 0 stops a running clean-up at its next batch. Any other change ends the current run for that account, and the new limit applies from the next run. A failed clean-up is recorded and retried in the next run.
+
+**The computer's clock decides.** If it is set far ahead, messages are deleted early, and correcting it does not bring them back. An unusable clock deletes nothing, and messages whose archive time is in the future, unreadable or before the year 2000 are kept.
+
+The rules for [deleting one chat's archive](#deleting-one-chats-archive) apply here too: deleted messages are not archived again, sequence numbers and receiver cursors do not change, and LINE and existing backups are unaffected. The records that prevent re-archiving remain until the account is removed. If another program has the database open, overwritten content may stay in the WAL until a later run or restart. The audit log records limit changes and, for each run that deleted something, only the account and count.
+
+Only the dashboard can preview or change the limit; no gateway API, MCP tool or CLI data command can. They can see it: `retention` in `accounts[].monitor` and in event results is the number of days, or `null` for no limit, and `monitor.retentionPolicy` is `days_since_archived` or `until_account_removed`. Upgrading adds an index on archive time, which can lengthen the first start with a large archive.
 
 ## Any language
 

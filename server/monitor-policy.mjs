@@ -30,3 +30,15 @@ export function refreshIntervalSeconds(store){
   const value=store.setting('messageRefreshIntervalSeconds',DEFAULT_REFRESH_INTERVAL_SECONDS);
   return Number.isInteger(value)&&value>=MIN_REFRESH_INTERVAL_SECONDS&&value<=MAX_REFRESH_INTERVAL_SECONDS?value:DEFAULT_REFRESH_INTERVAL_SECONDS;
 }
+
+export const MAX_RETENTION_DAYS=3650;
+export const RETENTION_CLEANUP_INTERVAL_MS=3600000;
+// Anything but a valid stored limit, including unreadable JSON, keeps everything.
+export function retentionDays(store,account){
+  try{const days=store.setting(`archiveRetentionDays:${account}`,0);return Number.isInteger(days)&&days>0&&days<=MAX_RETENTION_DAYS?days:0;}catch{return 0;}
+}
+// Messages archived before this instant are expired. Null, for no limit or an unusable clock, matches none.
+export function retentionCutoff(days){
+  const now=Date.now(),cutoff=new Date(now-days*86400000);
+  return days>0&&now>0&&Number.isFinite(cutoff.getTime())?cutoff.toISOString():null;
+}

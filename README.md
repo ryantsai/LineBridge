@@ -183,6 +183,8 @@ node bin/linebridge.mjs status   # 確認 status: running
 
 要永久刪除單一聊天室的本機封存，請使用者在管理介面開啟該聊天室並按「刪除本機封存」。這無法復原，不影響 LINE 或既有備份，同樣的訊息也不會再次封存，但直接從 LINE 讀取時仍可能顯示。AI 介面（API、MCP、CLI）不提供刪除功能。[刪除規則](SEARCH.md#deleting-one-chats-archive)。
 
+封存預設全部保留。使用者可在管理介面「監控」頁的「封存保留 … 天」為每個帳號設定天數（0–3650，0 為不限），從訊息封存到本機的時間起算。開啟或縮短前會顯示將刪除的數量並要求確認；之後服務執行期間會在背景每小時自動刪除超過天數的封存，不再詢問。刪除無法復原，請先備份；電腦時鐘若被調到很久以後，會提早刪除。AI 介面只能看到這個設定，不能變更。[保留規則](SEARCH.md#archive-retention-limit)。
+
 ```sh
 CLI_COMMAND accounts --profile PROFILE_NAME
 CLI_COMMAND chats --profile PROFILE_NAME --account ACCOUNT_ID

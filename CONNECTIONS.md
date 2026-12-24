@@ -46,6 +46,8 @@ Forward only the actual gateway port reported by `status` (default 3211). The ad
 
 An unsupported provider saved by an older installation falls back to local access. Choose a supported provider in the dashboard to restore remote access; saved Cloudflare named-tunnel settings remain available.
 
+An account's [archive retention limit](SEARCH.md#archive-retention-limit) can only be changed in the dashboard on this computer, through `GET` and `PUT /admin/accounts/:id/archive-retention`. No remote connection or AI credential reaches it; connected clients only see the current value.
+
 ## MCP client setup
 
 LineBridge exposes stateless Streamable HTTP MCP at the gateway's `/mcp` endpoint, using JSON responses. A local Codex host on Windows/macOS can use the supported [preview/install/verify/uninstall flow](CODEX.md): its stdio adapter reuses an existing protected profile, defaults to read tools, and requires explicit consent for persistent configuration. Other compatible HTTP MCP clients can use `/mcp` with a scoped Bearer token supplied through private credential settings; include Cloudflare Access credentials when required. The adapter is a local process and does not register a cloud Dot/ChatGPT connector.

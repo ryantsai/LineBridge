@@ -314,7 +314,7 @@ function renderMonitoring(){
   if(!state.accounts.some(a=>a.id===monitorAccount)){monitorAccount=selectedAccount || state.accounts[0]?.id || null;monitorVersion='';}
   const options=JSON.stringify(state.accounts.map(a=>[a.id,accountName(a)]));
   if(options!==monitorOptions){$('#monitor-account').innerHTML=state.accounts.length?state.accounts.map(a=>`<option value="${escape(a.id)}">${escape(accountName(a))}${a.kind==='demo'?' · 沙盒':''}</option>`).join(''):'<option value="">尚無帳號</option>';monitorOptions=options;}
-  $('#monitor-account').value=monitorAccount || '';$('#monitor-account').disabled=!state.accounts.length;
+  renderRetention();$('#monitor-account').value=monitorAccount || '';$('#monitor-account').disabled=!state.accounts.length;
   const a=state.accounts.find(a=>a.id===monitorAccount),m=a?.monitor ?? {enabled:false,status:'off',storedMessages:0};
   const toggle=$('#toggle-monitor');toggle.setAttribute('aria-checked',String(!!m.enabled));toggle.disabled=!a||(!m.enabled&&a.status!=='connected');
   const live=a&&m.enabled&&a.status==='connected',facts=a?[nice(a.status==='connected'?m.status:m.enabled?'disconnected':'off'),`${a.designatedChats} 個聊天室`,...(a.localSetup?.grantActive&&a.localSetup.autoMonitorNewChats?['自動加入新聊天室']:[]),`已存 ${(m.storedMessages || 0).toLocaleString('zh-TW')} 則`,...(m.lastMessage?[`最新 ${short(m.lastMessage)}`]:[])]:[];
@@ -325,7 +325,12 @@ function renderMonitoring(){
   if(!a){feedAccount=null;$('#monitor-feed').innerHTML=`<div class="empty"><span class="empty-icon">${icon('pulse')}</span><h3>尚未連接帳號</h3><p>完成設定後，新訊息會出現在這裡。</p><div class="btn-row"><button class="btn primary" data-go="setup">開始設定</button></div></div>`;}
 }
 // A purge bumps the epoch, so a read already in flight is repeated instead of showing deleted messages.
-let archiveEpoch=0,pendingPurge;
+let archiveEpoch=0,pendingPurge,pendingRetention,retentionShown;
+async function dropArchiveViews(){
+  archiveEpoch++;archive.purged();monitorVersion='';$('#monitor-feed').innerHTML='';
+  if(!sending){const list=$('.message-list');if(list)list.innerHTML=readerLoading();await readMessages();}
+  await refresh();
+}
 async function openArchivePurge(){
   const accountId=selectedAccount,chatId=selectedChat,path=`/accounts/${accountId}/chats/${encodeURIComponent(chatId)}/archive`,{name,messages,sequence}=await api(path);
   if(sending||accountId!==selectedAccount||chatId!==selectedChat)return;
@@ -336,14 +341,35 @@ $('#purge-form').addEventListener('submit',event=>{event.preventDefault();return
   try{result=await api(path,{method:'DELETE',body:JSON.stringify({confirmed:true,sequence})});}
   // Even a failed request may have deleted messages, so never keep showing the old views.
   finally{
-    button.disabled=false;$('#purge-dialog').close();archiveEpoch++;archive.purged();monitorVersion='';$('#monitor-feed').innerHTML='';
-    const list=$('.message-list');if(list)list.innerHTML=readerLoading();await readMessages();await refresh();
+    button.disabled=false;$('#purge-dialog').close();await dropArchiveViews();
   }
   toast(result.walCleared?`已刪除 ${result.deleted.toLocaleString('zh-TW')} 則本機封存`:'本機封存已刪除，但資料庫檔案仍可能留有舊的加密內容。請關閉其他開啟資料庫的程式，再重新啟動 LineBridge。',!result.walCleared);
 });});
+// An unsaved value survives refreshes, but not a different account or a newly saved limit.
+function renderRetention(){
+  const field=$('#retention-days'),a=state.accounts.find(a=>a.id===monitorAccount),days=a?.monitor?.retention??0,shown=`${a?.id}\n${days}`;
+  if(shown!==retentionShown){field.value=days;retentionShown=shown;}
+  field.disabled=!a;$('#retention-form').classList.toggle('dirty',!!a&&Number(field.value)!==days);
+}
+$('#retention-days').addEventListener('input',renderRetention);
+$('#retention-form').addEventListener('submit',event=>{event.preventDefault();return action(async()=>{
+  const a=state.accounts.find(a=>a.id===monitorAccount),days=Number($('#retention-days').value),current=a?.monitor?.retention??0;if(!a||days===current)return;
+  const path=`/accounts/${a.id}/archive-retention`;
+  if(!days||current&&days>current){await api(path,{method:'PUT',body:JSON.stringify({retentionDays:days})});await refresh();toast(days?`已儲存：封存保留 ${days} 天`:'已儲存：封存全部保留');return;}
+  const {currentDays,before,messages,sequence}=await api(`${path}?days=${days}`);if(a.id!==monitorAccount)return;
+  pendingRetention={path,body:{retentionDays:days,confirmed:true,preview:{currentDays,before,messages,sequence}}};
+  $('#retention-target').textContent=`「${accountName(a)}」有 ${messages.toLocaleString('zh-TW')} 則訊息的封存時間已超過 ${days} 天，儲存後會立即刪除。`;$('#retention-dialog').showModal();
+});});
+$('#retention-confirm-form').addEventListener('submit',event=>{event.preventDefault();return action(async()=>{
+  const {path,body}=pendingRetention,button=$('#retention-confirm-form [type=submit]');button.disabled=true;let result;
+  try{result=await api(path,{method:'PUT',body:JSON.stringify(body)});}
+  finally{button.disabled=false;$('#retention-dialog').close();await dropArchiveViews();}
+  const deleted=`已刪除 ${result.deleted.toLocaleString('zh-TW')} 則封存`;
+  toast(!result.complete?`保留天數已儲存，${deleted}，但清理尚未完成；下次背景清理會繼續。`:result.walCleared?`已儲存：封存保留 ${result.retentionDays} 天，${deleted}`:`${deleted}，但資料庫檔案仍可能留有舊的加密內容。請關閉其他開啟資料庫的程式，再重新啟動 LineBridge。`,!result.complete||!result.walCleared);
+});});
 async function refreshMonitorFeed(force=false){
   const id=monitorAccount,a=state?.accounts.find(a=>a.id===id);if(!a||monitorReading)return;
-  const version=JSON.stringify([id,a.monitor?.lastSequence,a.designatedChats,a.status]);if(!force&&version===monitorVersion)return;
+  const version=JSON.stringify([id,a.monitor?.lastSequence,a.monitor?.storedMessages,a.designatedChats,a.status]);if(!force&&version===monitorVersion)return;
   monitorReading=true;
   try{
     const after=Math.max(0,(a.monitor?.lastSequence || 0)-100);

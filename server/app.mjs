@@ -96,6 +96,8 @@ export function createApps({hub,tunnels,root,adminPort=3210,gatewayPort=3211,clo
   }));
   admin.post('/admin/accounts/:id/monitor',asyncRoute(async(req,res)=>res.json(await hub.monitor(req.params.id,req.body.enabled))));
   admin.put('/admin/accounts/:id/local-access',(req,res)=>res.json(hub.setLocalAccess(req.params.id,req.body)));
+  admin.get('/admin/accounts/:id/archive-retention',(req,res)=>res.json(hub.retentionPreview(req.params.id,Number(req.query.days))));
+  admin.put('/admin/accounts/:id/archive-retention',asyncRoute(async(req,res)=>res.json(await hub.setRetention(req.params.id,req.body))));
   admin.get('/admin/accounts/:id/events',(req,res)=>res.json(hub.events(adminActor,req.params.id,Number(req.query.after??0),Number(req.query.limit??100))));
   admin.post('/admin/messages/search',(req,res)=>res.json(hub.search(adminActor,req.body)));
   admin.get('/admin/accounts/:id/chats',(req,res)=>res.json(hub.chats(adminActor,req.params.id)));

@@ -72,6 +72,12 @@
             <button class="btn sm" id="save-refresh-settings" type="submit">儲存</button>
             <span class="sr-only" id="refresh-settings-status" role="status" aria-live="polite"></span>
           </form>
+          <form class="interval" id="retention-form" title="此帳號的封存保留天數，從封存時間起算；0 為全部保留">
+            <label for="retention-days">封存保留</label>
+            <input id="retention-days" type="number" min="0" max="3650" step="1" value="0" required aria-describedby="retention-unit" disabled>
+            <span id="retention-unit">天（0 為不限）</span>
+            <button class="btn sm" type="submit" aria-label="儲存封存保留天數">儲存</button>
+          </form>
         </div>
         <div class="feed" id="monitor-feed"></div>
       </div>
@@ -344,6 +350,15 @@
       <p id="purge-target"></p>
       <p class="note warn" id="purge-note" data-icon="alert">刪除後無法復原。只會刪除這台電腦的封存，不會刪除 LINE 上的訊息，也不包含既有備份。這些訊息之後不會再次封存，但 LINE 仍提供的近期訊息可能繼續顯示。</p>
       <button class="btn danger full" type="submit">刪除本機封存</button>
+    </form>
+  </dialog>
+
+  <dialog id="retention-dialog" aria-labelledby="retention-dialog-title" aria-describedby="retention-target retention-note">
+    <form id="retention-confirm-form">
+      <div class="dialog-head"><h2 id="retention-dialog-title">自動刪除舊封存</h2><button type="button" class="icon-btn" data-close="retention-dialog" data-icon="x" aria-label="關閉"></button></div>
+      <p id="retention-target"></p>
+      <p class="note warn" id="retention-note" data-icon="alert">刪除後無法復原，建議先備份資料目錄。之後只要服務執行中，就會在背景每小時自動刪除超過天數的封存，不再詢問。只會刪除這台電腦的封存，不會刪除 LINE 上的訊息，也不包含既有備份。</p>
+      <button class="btn danger full" type="submit">儲存並刪除</button>
     </form>
   </dialog>
 
