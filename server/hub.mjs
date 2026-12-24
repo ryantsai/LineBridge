@@ -262,8 +262,10 @@ export class Hub {
     },immediate?0:automaticDiscoveryDelayMs(r.discoveryFailures));
     r.discoveryTimer.unref();
   }
-  events(actor,id,after=0,limit=100){
-    this.authorize(actor,id,'read');this.limit(actor);const active=this.actor(actor),scope=active.grants?.find(g=>g.accountId===id)?.chatIds;
+  events(actor,id,after=0,limit=100,chatId){
+    // authorize() skips the chat check for an empty ID, so a malformed filter must fail here.
+    if(chatId!==undefined&&(typeof chatId!=='string'||!chatId))fail(400,'invalid_input','Use one nonempty chat ID.');
+    this.authorize(actor,id,'read',chatId);this.limit(actor);const active=this.actor(actor),scope=chatId?[chatId]:active.grants?.find(g=>g.accountId===id)?.chatIds;
     if(!Number.isSafeInteger(after)||after<0||!Number.isInteger(limit)||limit<1||limit>100)fail(400,'invalid_cursor','Use a nonnegative sequence and limit between 1 and 100.');
     // Unscoped polls walk messages_account in sequence order; a chat scope keeps per-chat ranges,
     // so sparse rooms in a busy account never scan the whole account.

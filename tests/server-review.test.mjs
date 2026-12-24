@@ -158,6 +158,29 @@ test('event polling walks one account in sequence order without sorting its whol
   assert.ok(!details.some(d=>/TEMP B-TREE/.test(d)),details.join('; '));
 });
 
+test('event polling can be limited to one permitted chat and never turns a bad filter into a wider read',async t=>{
+  const {store,hub,ids,add}=await archive(t);
+  for(let i=0;i<60;i++)add(ids[0],i%3?'demo-group':'demo-openchat',`event ${i}`);
+  const expected=store.db.prepare("SELECT seq FROM messages WHERE account_id=? AND chat_id='demo-openchat' ORDER BY seq").all(ids[0]).map(row=>row.seq),seen=[];let after=0;
+  const reader=(name,chatIds)=>hub.authenticate(hub.createToken({name,grants:[{accountId:ids[0],read:true,send:false,...(chatIds?{chatIds}:{})}]}).token),wide=reader('Wide reader'),narrow=reader('Narrow reader',['demo-group']);
+  for(;;){const page=hub.events(wide,ids[0],after,7,'demo-openchat');if(!page.events.length){assert.equal(page.cursor,after);break;}assert.ok(page.events.every(e=>e.chatId==='demo-openchat'));seen.push(...page.events.map(e=>e.sequence));after=page.cursor;}
+  assert.deepEqual(seen,expected);assert.equal(hub.events(narrow,ids[0],0,100,'demo-group').events.length,40);
+  assert.throws(()=>hub.events(narrow,ids[0],0,100,'demo-openchat'),{code:'scope_denied'});assert.throws(()=>hub.events(wide,ids[0],0,100,'missing'),{code:'chat_not_designated'});
+  for(const chatId of ['',null,['demo-group'],{}])assert.throws(()=>hub.events(wide,ids[0],0,100,chatId),{code:'invalid_input'},JSON.stringify(chatId));
+  const details=plans(store,/ORDER BY m\.seq LIMIT/,()=>hub.events(wide,ids[0],0,100,'demo-openchat'));assert.ok(!details.some(d=>/TEMP B-TREE/.test(d)),details.join('; '));
+  hub.designate(ids[0],'demo-openchat',false);assert.throws(()=>hub.events(wide,ids[0],0,100,'demo-openchat'),{code:'chat_not_designated'});
+});
+
+test('HTTP and MCP event polling accept one permitted chat and reject a denied, empty or repeated filter',async t=>{
+  const f=await gateway(t),headers=f.bearer([{accountId:f.account.id,read:true,send:false,chatIds:['demo-group']}]),url=`${f.base}/api/v1/accounts/${f.account.id}/events`;
+  f.hub.designate(f.account.id,'demo-openchat',true);for(const chat of ['demo-group','demo-openchat'])f.hub.capture(f.account.id,chat,{id:`event-${chat}`,text:'synthetic'});
+  for(const [query,status] of [['',200],['?chatId=demo-group',200],['?chatId=demo-openchat',403],['?chatId=',400],['?chatId=demo-group&chatId=demo-openchat',400]]){
+    const response=await fetch(url+query,{headers}),body=await response.json();assert.equal(response.status,status,query);if(status===200)assert.deepEqual(body.events.map(e=>e.chatId),['demo-group']);
+  }
+  const call=async chatId=>(await (await rpc(f.base,headers,{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'line_poll_events',arguments:{accountId:f.account.id,chatId}}})).text());
+  assert.match(await call('demo-group'),/event-demo-group/);const denied=await call('demo-openchat');assert.match(denied,/scope_denied/);assert.doesNotMatch(denied,/event-demo/);
+});
+
 test('a send with no JSON body is a 400 before dispatch; unexpected failures are internal, upstream failures stay upstream',async t=>{
   const f=await gateway(t),headers=f.bearer(),endpoint=`${f.base}/api/v1/accounts/${f.account.id}/chats/demo-group/messages`;let sends=0;
   const driver=f.hub.driver(f.account.id),send=driver.send.bind(driver);driver.send=async(...args)=>{sends++;return send(...args);};

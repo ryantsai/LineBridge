@@ -1729,6 +1729,15 @@
               "maximum": 100,
               "default": 100
             }
+          },
+          {
+            "name": "chatId",
+            "in": "query",
+            "description": "Only this chat. Keep a separate cursor for each filter.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {

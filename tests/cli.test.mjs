@@ -54,15 +54,20 @@ test('routes preserve bounded pages, opaque cursors, Unicode queries, and Access
   const env={LINE_BRIDGE_URL:'https://gateway.example/',CF_ACCESS_CLIENT_ID:'synthetic-id',CF_ACCESS_CLIENT_SECRET:'synthetic-access-secret'};
   for(const args of [
     ['accounts'],['chats','--account','a /?'],['read','--account','a','--chat','c /?','--limit','7','--cursor','雪 +&?'],
-    ['events','--account','a','--after','123','--limit','9'],
+    ['events','--account','a','--after','123','--limit','9'],['events','--account','a','--chat','c /?'],
     ['search','--query','會議\n日本語 😀','--account','a','--chat','c','--mode','phrase','--before','99','--limit','3']
   ]){const result=await cli(args,{env,fetchImpl});assert.equal(result.code,0);assert.equal(result.json.cursor,'cursor-with+&?');assert.equal(result.stderr,'');}
-  assert.equal(calls.length,5);
+  assert.equal(calls.length,6);
   assert.equal(new URL(calls[1].url).pathname,'/api/v1/accounts/a%20%2F%3F/chats');
   const read=new URL(calls[2].url);assert.equal(read.searchParams.get('cursor'),'雪 +&?');assert.equal(read.searchParams.get('limit'),'7');
-  assert.equal(new URL(calls[3].url).searchParams.get('after'),'123');
-  assert.deepEqual(JSON.parse(calls[4].options.body),{query:'會議\n日本語 😀',mode:'phrase',limit:3,accountId:'a',chatId:'c',before:99});
+  assert.equal(new URL(calls[3].url).searchParams.get('after'),'123');assert.equal(new URL(calls[3].url).searchParams.has('chatId'),false);assert.equal(new URL(calls[4].url).searchParams.get('chatId'),'c /?');
+  assert.deepEqual(JSON.parse(calls[5].options.body),{query:'會議\n日本語 😀',mode:'phrase',limit:3,accountId:'a',chatId:'c',before:99});
   for(const {options} of calls){assert.equal(options.headers.Authorization,`Bearer ${token}`);assert.equal(options.headers['CF-Access-Client-Secret'],'synthetic-access-secret');assert.equal(options.redirect,'error');assert.ok(options.signal);}
+});
+test('an events chat filter also holds against an older gateway that ignores it, keeping its cursor',async()=>{
+  const page={events:[{sequence:4,chatId:'c'},{sequence:5,chatId:'other'}],cursor:5,untrustedContent:true},fetchImpl=async()=>new Response(JSON.stringify(page));
+  assert.deepEqual((await cli(['events','--account','a','--chat','c'],{fetchImpl})).json,{...page,events:[page.events[0]]});
+  assert.deepEqual((await cli(['events','--account','a'],{fetchImpl})).json,page);
 });
 test('version checks the selected gateway instead of reporting the client package version',async()=>{
   let calls=0;
