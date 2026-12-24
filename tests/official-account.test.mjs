@@ -18,6 +18,7 @@ import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/st
 
 const direct={id:'u'+'2'.repeat(32),kind:'direct',name:'Synthetic OA'};
 const ack={acknowledgeOaTransport:true};
+const flex={altText:'Synthetic',acknowledgeTransportSecurity:true,contents:{type:'bubble',body:{type:'box',layout:'vertical',contents:[{type:'text',text:'Synthetic'}]}}};
 function pair(){const p=generateKeyPairSync('x25519');return {privKey:p.privateKey.export({format:'der',type:'pkcs8'}).subarray(-32).toString('base64'),pubKey:p.publicKey.export({format:'der',type:'spki'}).subarray(-32).toString('base64'),keyId:123};}
 function fixture(t){
   const values=new Map(),driver=new LineDriver({device:'IOSIPAD'},{get:async k=>values.get(k),set:async(k,v)=>values.set(k,v)},{qr(){},pin(){},fault(){}});
@@ -92,7 +93,7 @@ test('unknown identity, contradictory capability, malformed metadata and timeout
 async function hubFixture(t){
   const f=fixture(t),store=new Store(':memory:'),hub=new Hub(store,new Vault(randomBytes(32),'test'));t.after(()=>{hub.close();store.close();});
   const account=await hub.addAccount({label:'Synthetic',kind:'demo'});store.putChat(account.id,direct);hub.designate(account.id,direct.id,true);
-  const adapter=hub.driver(account.id);adapter.send=f.driver.send.bind(f.driver);adapter.textCapability=f.driver.textCapability.bind(f.driver);
+  const adapter=hub.driver(account.id);adapter.send=f.driver.send.bind(f.driver);adapter.textCapability=f.driver.textCapability.bind(f.driver);adapter.sendFlex=f.driver.sendFlex.bind(f.driver);
   const token=hub.createToken({name:'synthetic-send-only',grants:[{accountId:account.id,read:false,send:true,chatIds:[direct.id]}]});
   return Object.assign(f,{store,hub,id:account.id,actor:hub.authenticate(token.token),token});
 }
@@ -143,6 +144,22 @@ test('revocation or expiry while the real SDK waits for reqseq persistence preve
     if(change==='revoke')f.store.revoke(f.token.id);
     else f.store.db.prepare('UPDATE tokens SET expires_at=? WHERE id=?').run('2000-01-01T00:00:00Z',f.token.id);
     release();await rejected;assert.equal(f.sends(),0);assert.equal(f.store.send(f.actor.id,`reqseq-${change}`).state,'rejected');
+  }
+});
+
+test('Flex rechecks send authorization after real reqseq persistence, immediately before dispatch',async t=>{
+  const changes={none(){},revoke:f=>f.store.revoke(f.token.id),expire:f=>f.store.db.prepare('UPDATE tokens SET expires_at=? WHERE id=?').run('2000-01-01T00:00:00Z',f.token.id),
+    undesignate:f=>f.hub.designate(f.id,direct.id,false),pause:f=>f.store.setSetting('aiEnabled',false),stopping:f=>{f.hub.stopping=true;}};
+  for(const [change,apply] of Object.entries(changes)){
+    const f=await hubFixture(t),key=`flex-${change}`;delete f.client.getReqseq;
+    let entered,release;const writing=new Promise(r=>entered=r),acknowledged=new Promise(r=>release=r);
+    const originalSet=f.client.storage.set;
+    f.client.storage.set=async(name,value)=>{if(name==='reqseq'){entered();await acknowledged;}return originalSet(name,value);};
+    const outcome=f.hub.sendFlex(f.actor,f.id,direct.id,flex,key).then(r=>r.delivery,e=>e.code);
+    await writing;assert.equal(f.sends(),0);apply(f);release();
+    const sent=change==='none';
+    assert.equal(await outcome,sent?'accepted_by_line':'send_authorization_revoked',change);
+    assert.equal(f.sends(),sent?1:0,change);assert.equal(f.store.send(f.actor.id,key).state,sent?'sent':'rejected',change);
   }
 });
 

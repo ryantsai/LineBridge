@@ -440,12 +440,13 @@ export class Hub {
       // Only a new dispatch spends send budget: invalid input and idempotent replays do not.
       this.limit(actor,true);
       this.store.reserve(actor.id,key,fingerprint);
+      const beforeDispatch=()=>{
+        try{if(this.stopping)throw new Error();this.authorize(actor,id,'send',chatId);}catch{throw new SendRejectedError(403,'send_authorization_revoked','Send permission changed or the service stopped during preparation. No message was sent.');}
+      };
       let result;
       try {
         if(kind==='flex'&&!driver.sendFlex)throw new SendRejectedError(409,'flex_transport_unverified','This adapter does not support Flex sending.');
-        result={accountId:id,chatId,...await (kind==='flex'?driver.sendFlex(chat,text):driver.send(chat,text,options,()=>{
-          try{if(this.stopping)throw new Error();this.authorize(actor,id,'send',chatId);}catch{throw new SendRejectedError(403,'send_authorization_revoked','Send permission changed or the service stopped during preparation. No message was sent.');}
-        })),replayed:false};
+        result={accountId:id,chatId,...await (kind==='flex'?driver.sendFlex(chat,text,beforeDispatch):driver.send(chat,text,options,beforeDispatch)),replayed:false};
       }catch(error){
         // A pending record already reads as unknown, so a failed write cannot misreport the outcome.
         const rejected=error instanceof SendRejectedError;
