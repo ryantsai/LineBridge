@@ -33,7 +33,7 @@ export class Store {
     return this.account(id);
   }
   connect(id, value) { this.db.prepare('UPDATE accounts SET connected=? WHERE id=?').run(value ? 1 : 0,id); }
-  removeAccount(id) { this.db.prepare('DELETE FROM accounts WHERE id=?').run(id); }
+  removeAccount(id) { this.db.prepare('DELETE FROM settings WHERE key=?').run(`maskCodes:${id}`);this.db.prepare('DELETE FROM accounts WHERE id=?').run(id); }
   secret(id,key) { return this.db.prepare('SELECT value FROM secrets WHERE account_id=? AND key=?').get(id,key)?.value; }
   secrets(id) { return this.db.prepare('SELECT key,value FROM secrets WHERE account_id=?').all(id); }
   putSecret(id,key,value) { this.db.prepare('INSERT INTO secrets VALUES(?,?,?) ON CONFLICT(account_id,key) DO UPDATE SET value=excluded.value').run(id,key,value); }
