@@ -103,7 +103,7 @@ document.querySelectorAll('[data-tab]').forEach(e=>{e.setAttribute('aria-label',
 document.querySelectorAll('[data-close]').forEach(e=>e.addEventListener('click',()=>{$(`#${e.dataset.close}`).close();if(e.dataset.close==='account-dialog')wizard.cancelNewAccount();if(e.dataset.close==='secret-dialog')$('#new-secret').value='';}));
 $('#secret-dialog').addEventListener('close',()=>{$('#new-secret').value='';});
 // Dynamic markup uses data-go (navigate), data-copy (copy a node's text) and data-act.
-const shortcuts={'add-account':()=>$('#account-dialog').showModal(),'try-demo':()=>action(tryDemo),discover:()=>$('#discover-chats')?.click()};
+const shortcuts={'add-account':()=>$('#account-dialog').showModal(),'try-demo':()=>action(tryDemo),discover:()=>$('#discover-chats')?.click(),'purge-archive':()=>action(openArchivePurge)};
 document.addEventListener('click',event=>{
   const target=event.target.closest('[data-go],[data-copy],[data-act]');if(!target)return;
   if(target.dataset.go)switchTab(target.dataset.go);
@@ -324,13 +324,30 @@ function renderMonitoring(){
   $('#monitor-streams').innerHTML=a?streams.map(s=>{const kind=s.health==='healthy'?'good':['stale','retrying','disconnected'].includes(s.health)?'warn':'',tip=[`最後成功：${s.lastSuccessAt?when(s.lastSuccessAt):s.channel==='demo'?'沙盒不輪詢 LINE':'尚無紀錄'}`,...(s.lastAttemptAt?[`最後嘗試：${when(s.lastAttemptAt)}`]:[]),...(s.channel!=='talk'&&s.channel!=='demo'?[s.channel]:[])].join('\n');return `<span class="stream" title="${escape(tip)}"><span class="dot ${kind}${kind==='good'?' live':''}"></span>${escape(s.channel==='demo'?'沙盒模式':`${s.channel==='talk'?'一對一與群組':'OpenChat'} · ${healthLabel[s.health]||nice(s.status)}`)}</span>`;}).join('')||`<span class="stream"><span class="dot"></span>${escape(healthLabel[m.health]||'尚未開始輪詢')}</span>`:'';
   if(!a){feedAccount=null;$('#monitor-feed').innerHTML=`<div class="empty"><span class="empty-icon">${icon('pulse')}</span><h3>尚未連接帳號</h3><p>完成設定後，新訊息會出現在這裡。</p><div class="btn-row"><button class="btn primary" data-go="setup">開始設定</button></div></div>`;}
 }
+// A purge bumps the epoch, so a read already in flight is repeated instead of showing deleted messages.
+let archiveEpoch=0,pendingPurge;
+async function openArchivePurge(){
+  const accountId=selectedAccount,chatId=selectedChat,path=`/accounts/${accountId}/chats/${encodeURIComponent(chatId)}/archive`,{name,messages,sequence}=await api(path);
+  if(sending||accountId!==selectedAccount||chatId!==selectedChat)return;
+  pendingPurge={path,sequence};$('#purge-target').textContent=`「${name}」已封存 ${messages.toLocaleString('zh-TW')} 則訊息，將全部刪除。`;$('#purge-dialog').showModal();
+}
+$('#purge-form').addEventListener('submit',event=>{event.preventDefault();return action(async()=>{
+  const {path,sequence}=pendingPurge,button=$('#purge-form [type=submit]');button.disabled=true;let result;
+  try{result=await api(path,{method:'DELETE',body:JSON.stringify({confirmed:true,sequence})});}
+  // Even a failed request may have deleted messages, so never keep showing the old views.
+  finally{
+    button.disabled=false;$('#purge-dialog').close();archiveEpoch++;archive.purged();monitorVersion='';$('#monitor-feed').innerHTML='';
+    const list=$('.message-list');if(list)list.innerHTML=readerLoading();await readMessages();await refresh();
+  }
+  toast(result.walCleared?`已刪除 ${result.deleted.toLocaleString('zh-TW')} 則本機封存`:'本機封存已刪除，但資料庫檔案仍可能留有舊的加密內容。請關閉其他開啟資料庫的程式，再重新啟動 LineBridge。',!result.walCleared);
+});});
 async function refreshMonitorFeed(force=false){
   const id=monitorAccount,a=state?.accounts.find(a=>a.id===id);if(!a||monitorReading)return;
   const version=JSON.stringify([id,a.monitor?.lastSequence,a.designatedChats,a.status]);if(!force&&version===monitorVersion)return;
   monitorReading=true;
   try{
     const after=Math.max(0,(a.monitor?.lastSequence || 0)-100);
-    const [data,rooms]=await Promise.all([api(`/accounts/${id}/events?after=${after}&limit=100`),api(`/accounts/${id}/chats`)]);
+    let data,rooms,epoch;do{epoch=archiveEpoch;[data,rooms]=await Promise.all([api(`/accounts/${id}/events?after=${after}&limit=100`),api(`/accounts/${id}/chats`)]);}while(epoch!==archiveEpoch);
     if(id!==monitorAccount)return;
     // Animate only messages that arrive while the feed is open.
     const first=feedAccount!==id;if(first){feedAccount=id;seenEvents.clear();}
@@ -349,7 +366,7 @@ async function readMessages(){
   const accountId=selectedAccount,chatId=selectedChat,chat=chats.find(c=>c.id===chatId),a=state.accounts.find(a=>a.id===accountId);if(!chat)return;
   if(reading)return;reading=true;const draft=$('#send-form textarea')?.value ?? '';
   try{
-    const data=await api(`/accounts/${accountId}/chats/${encodeURIComponent(chatId)}/messages`);
+    let data,epoch;do{epoch=archiveEpoch;data=await api(`/accounts/${accountId}/chats/${encodeURIComponent(chatId)}/messages`);}while(epoch!==archiveEpoch);
     if(accountId!==selectedAccount||chatId!==selectedChat)return;
     const key=`${accountId}\n${chatId}`,first=readerChat!==key;if(first){readerChat=key;seenMessages.clear();chatInfoOpen=false;}
     let previous=null,lastDay='';
@@ -362,7 +379,7 @@ async function readMessages(){
     }).join('');
     data.messages.forEach(m=>m.id&&seenMessages.add(m.id));
     const demo=a.kind==='demo',seal=chat.kind==='openchat'?'OpenChat 使用 LINE 傳輸加密。':'支援時使用 Letter Sealing；僅在 LINE 要求時使用標準傳輸加密。';
-    $('#reader').innerHTML=`<div class="reader-head">${avatar(chatName(chat),chat.id)}<div class="reader-title"><strong>${escape(chatName(chat))}</strong><span class="reader-meta">${escape(chat.kind==='openchat'?'OpenChat · 實驗性':nice(chat.kind))} · <span id="chat-monitor-status" class="${chat.enabled?'on':''}">${chat.enabled?'AI監控中':'AI未監控'}</span></span></div><div class="reader-actions"><button type="button" class="switch" id="toggle-chat-monitor" role="switch" aria-label="AI 監控" aria-checked="${!!chat.enabled}"></button><button class="icon-btn" id="search-chat-messages" aria-label="搜尋封存" title="搜尋封存">${icon('search')}</button><button class="icon-btn" id="refresh-messages" aria-label="重新整理訊息" title="重新整理">${icon('refresh')}</button><button class="icon-btn" id="chat-info" aria-label="聊天室 ID" title="聊天室 ID" aria-controls="chat-info-panel" aria-expanded="${chatInfoOpen}">${icon('info')}</button></div></div><div class="reader-id" id="chat-info-panel" ${chatInfoOpen?'':'hidden'}><code id="chat-id-value">${escape(chatId)}</code><button class="icon-btn sm" data-copy="#chat-id-value" aria-label="複製聊天室 ID" title="複製">${icon('copy')}</button></div><div class="message-list${first?' enter':''}"><p class="coverage">${escape(coverage(data.coverage))}</p>${bubbles||'<p class="reader-empty">尚無文字訊息</p>'}</div><div id="send-feedback" class="note warn" role="status" hidden></div><form class="compose" id="send-form">${demo?'':`<span class="compose-lock" title="${escape(seal)}" aria-label="${escape(seal)}" role="img">${icon('lock')}</span>`}<textarea name="text" rows="1" maxlength="5000" required placeholder="${demo?'傳送到沙盒':'輸入訊息，將傳送到 LINE'}" aria-label="訊息內容"></textarea><button class="send-btn" type="submit" aria-label="${demo?'傳送到沙盒':'傳送到 LINE'}" title="傳送（Ctrl+Enter）">${icon('send')}</button></form>`;
+    $('#reader').innerHTML=`<div class="reader-head">${avatar(chatName(chat),chat.id)}<div class="reader-title"><strong>${escape(chatName(chat))}</strong><span class="reader-meta">${escape(chat.kind==='openchat'?'OpenChat · 實驗性':nice(chat.kind))} · <span id="chat-monitor-status" class="${chat.enabled?'on':''}">${chat.enabled?'AI監控中':'AI未監控'}</span></span></div><div class="reader-actions"><button type="button" class="switch" id="toggle-chat-monitor" role="switch" aria-label="AI 監控" aria-checked="${!!chat.enabled}"></button><button class="icon-btn" id="search-chat-messages" aria-label="搜尋封存" title="搜尋封存">${icon('search')}</button><button class="icon-btn" id="refresh-messages" aria-label="重新整理訊息" title="重新整理">${icon('refresh')}</button><button class="icon-btn danger" data-act="purge-archive" aria-label="刪除本機封存" title="刪除本機封存">${icon('trash')}</button><button class="icon-btn" id="chat-info" aria-label="聊天室 ID" title="聊天室 ID" aria-controls="chat-info-panel" aria-expanded="${chatInfoOpen}">${icon('info')}</button></div></div><div class="reader-id" id="chat-info-panel" ${chatInfoOpen?'':'hidden'}><code id="chat-id-value">${escape(chatId)}</code><button class="icon-btn sm" data-copy="#chat-id-value" aria-label="複製聊天室 ID" title="複製">${icon('copy')}</button></div><div class="message-list${first?' enter':''}"><p class="coverage">${escape(coverage(data.coverage))}</p>${bubbles||'<p class="reader-empty">尚無文字訊息</p>'}</div><div id="send-feedback" class="note warn" role="status" hidden></div><form class="compose" id="send-form">${demo?'':`<span class="compose-lock" title="${escape(seal)}" aria-label="${escape(seal)}" role="img">${icon('lock')}</span>`}<textarea name="text" rows="1" maxlength="5000" required placeholder="${demo?'傳送到沙盒':'輸入訊息，將傳送到 LINE'}" aria-label="訊息內容"></textarea><button class="send-btn" type="submit" aria-label="${demo?'傳送到沙盒':'傳送到 LINE'}" title="傳送（Ctrl+Enter）">${icon('send')}</button></form>`;
     renderChatMonitoring();
     $('#toggle-chat-monitor').addEventListener('click',()=>action(()=>{const current=chats.find(c=>c.id===chatId);if(current)return saveChatMonitoring(accountId,chatId,!current.enabled);}));
     $('#search-chat-messages').addEventListener('click',()=>action(async()=>{switchTab('archive');await archive.open(accountId,chatId);}));
@@ -400,7 +417,7 @@ ${text}
         }finally{button.disabled=false;button.classList.remove('sending');sending=false;flushDiscoveredChats();}
       });
     });
-  }catch(error){if(accountId===selectedAccount&&chatId===selectedChat)$('#reader').innerHTML=`<div class="reader-placeholder">${icon('alert')}<span>${escape(error.message)}</span></div>`;}finally{reading=false;flushDiscoveredChats();}
+  }catch(error){if(accountId===selectedAccount&&chatId===selectedChat)$('#reader').innerHTML=`<div class="reader-placeholder">${icon('alert')}<span>${escape(error.message)}</span><button class="btn sm danger" data-act="purge-archive">${icon('trash')}刪除本機封存</button></div>`;}finally{reading=false;flushDiscoveredChats();}
 }
 
 $('#add-account').addEventListener('click',()=>$('#account-dialog').showModal());

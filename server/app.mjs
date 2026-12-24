@@ -106,6 +106,8 @@ export function createApps({hub,tunnels,root,adminPort=3210,gatewayPort=3211,clo
     const controller=new AbortController(),cancel=()=>{if(!res.writableEnded)controller.abort();};res.once('close',cancel);
     try{res.json(await chatAccess.apply(req.params.id,req.params.chatId,req.body,{signal:controller.signal}));}finally{res.off('close',cancel);}
   }));
+  admin.get('/admin/accounts/:id/chats/:chatId/archive',(req,res)=>res.json(hub.archivePreview(req.params.id,req.params.chatId)));
+  admin.delete('/admin/accounts/:id/chats/:chatId/archive',(req,res)=>res.json(hub.purgeArchive(req.params.id,req.params.chatId,req.body)));
   admin.get('/admin/accounts/:id/chats/:chatId/messages',asyncRoute(async(req,res)=>res.json(await hub.read(adminActor,req.params.id,req.params.chatId,Number(req.query.limit ?? 30),req.query.cursor,freshQuery(req)))));
   admin.get('/admin/accounts/:id/chats/:chatId/text-capability',asyncRoute(async(req,res)=>res.json(await hub.textCapability(adminActor,req.params.id,req.params.chatId))));
   admin.post('/admin/accounts/:id/chats/:chatId/messages',asyncRoute(async(req,res)=>{const body=jsonBody(req);res.json(await hub.send(adminActor,req.params.id,req.params.chatId,body.text,body.idempotencyKey,'text',{acknowledgeOaTransport:body.acknowledgeOaTransport}));}));

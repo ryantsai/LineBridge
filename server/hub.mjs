@@ -35,6 +35,7 @@ export function loginMode(input={}){
   if(typeof input.password!=='string'||input.password.length>128||!LOGIN_PASSWORD.test(input.password))invalid('password','LINE email login needs at least 8 ASCII letters, digits or symbols, without spaces.');
   return {email,password:input.password};
 }
+const purgeInput=z.object({confirmed:z.literal(true),sequence:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)}).strict();
 const localAccessInput=z.object({read:z.boolean(),send:z.boolean()}).strict();
 export const adminActor={id:'local-admin',admin:true};
 export const localActor=Object.freeze({id:'local-agent',local:true});
@@ -343,6 +344,9 @@ export class Hub {
     this.store.putChat(id,chat);return this.store.chat(id,chat.id);
   }
   designate(id,chatId,enabled) {this.authorize(adminActor,id,null,chatId);if(typeof enabled!=='boolean')fail(400,'invalid_input','enabled must be a boolean.');this.store.designate(id,chatId,enabled);this.store.audit('local-admin','chat.designate',id,chatId,enabled?'enabled':'disabled');this.refreshReceiver(id);}
+  archivePreview(id,chatId) {this.record(id);const chat=this.store.chat(id,chatId);if(!chat)fail(404,'chat_not_found','Refresh the chat list and try again.');return {accountId:id,chatId,name:chat.name,...this.store.archived(id,chatId)};}
+  // The previewed sequence bounds the deletion, so a message that arrives after the preview is never deleted unseen.
+  purgeArchive(id,chatId,input) {const {sequence}=purgeInput.parse(input);this.archivePreview(id,chatId);return this.store.purgeArchive(id,chatId,sequence);}
   // Optional filters: query is a case-insensitive (NFKC) name substring; kind is direct, group or openchat.
   chats(actor,id,{query,kind}={}) {
     this.authorize(actor,id,'read');this.limit(actor);const active=this.actor(actor);

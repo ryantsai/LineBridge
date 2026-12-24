@@ -166,6 +166,8 @@ node bin/linebridge.mjs status   # status: running を確認
 
 検索では `--start-time`（含む）と `--end-time`（含まない）でメッセージ時刻を指定できます。片側だけでも指定でき、CLI は `Z` または UTC オフセットが必須です。Web 検索にも開始・終了と明示的な UTC オフセット（初期値 `+00:00`）があります。ページ間で同じ条件を維持し、インストール済みバージョンの help を確認してください。[日時の規則](SEARCH.md#date-and-time-ranges)。
 
+1 つのチャットのローカルアーカイブを完全に削除するには、ユーザーに管理画面でそのチャットを開き「刪除本機封存」（ローカルアーカイブを削除）を選んでもらいます。元に戻せません。LINE と既存のバックアップには影響せず、同じメッセージは再びアーカイブされませんが、LINE からの直接読み取りでは表示される場合があります。AI インターフェイス（API、MCP、CLI）に削除機能はありません。[削除の規則](SEARCH.md#deleting-one-chats-archive)。
+
 ```sh
 CLI_COMMAND accounts --profile PROFILE_NAME
 CLI_COMMAND chats --profile PROFILE_NAME --account ACCOUNT_ID

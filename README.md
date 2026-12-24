@@ -181,6 +181,8 @@ node bin/linebridge.mjs status   # 確認 status: running
 
 搜尋可用 `--start-time`（包含）與 `--end-time`（不包含）指定訊息日期時間，兩側可各自省略；CLI 必須帶 `Z` 或明確 UTC 偏移。網頁搜尋提供同樣的起訖欄位與可見的 UTC 偏移，預設 `+00:00`，台灣可改為 `+08:00`。分頁時保留相同範圍；請先確認已安裝版本的 help 支援這些參數。[日期時間規則](SEARCH.md#date-and-time-ranges)。
 
+要永久刪除單一聊天室的本機封存，請使用者在管理介面開啟該聊天室並按「刪除本機封存」。這無法復原，不影響 LINE 或既有備份，同樣的訊息也不會再次封存，但直接從 LINE 讀取時仍可能顯示。AI 介面（API、MCP、CLI）不提供刪除功能。[刪除規則](SEARCH.md#deleting-one-chats-archive)。
+
 ```sh
 CLI_COMMAND accounts --profile PROFILE_NAME
 CLI_COMMAND chats --profile PROFILE_NAME --account ACCOUNT_ID
