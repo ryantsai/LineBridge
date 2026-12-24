@@ -177,6 +177,10 @@ The dedicated profile is limited to the same local gateway and confirmed chats. 
 
 Search supports optional `--start-time` (inclusive) and `--end-time` (exclusive) message-time bounds with explicit `Z` or UTC offset. The web search has matching fields and a visible UTC offset, initially `+00:00`. Preserve all filters across pages and check installed-version help before using the new flags. See [date/time rules](SEARCH.md#date-and-time-ranges).
 
+To permanently delete one chat's local archive, ask the user to open the chat in the dashboard and choose 「刪除本機封存」 (delete local archive). This cannot be undone, affects neither LINE nor existing backups, and the same messages are not archived again, though live reads from LINE may still show them. The AI interfaces (API, MCP, CLI) cannot delete anything. See [deletion rules](SEARCH.md#deleting-one-chats-archive).
+
+Archived messages are kept without a time limit by default. In the dashboard, under 「監控」 (monitoring), the user can set 「封存保留 … 天」 (days to keep the archive) for each account: 0–3650, where 0 means no limit, counted from when a message was archived on this computer. Turning it on or shortening it shows how many messages will be deleted and asks for confirmation; after that, the running service deletes expired messages hourly in the background without asking again. This cannot be undone, so back up first, and a computer clock set far ahead deletes early. The AI interfaces can see this setting but not change it. See [retention rules](SEARCH.md#archive-retention-limit).
+
 ```sh
 CLI_COMMAND accounts --profile PROFILE_NAME
 CLI_COMMAND chats --profile PROFILE_NAME --account ACCOUNT_ID

@@ -13,6 +13,8 @@ export function debugDescription(details,when){
   if(details.monitoring!==undefined)parts.push(`${details.monitoring} 個帳號開啟監聽`);
   if(details.storedMessages!==undefined)parts.push(`封存 ${details.storedMessages.toLocaleString('zh-TW')} 則`);
   if(details.messages!==undefined)parts.push(`讀取 ${details.messages} 則`);
+  if(details.deletedMessages!==undefined)parts.push(`刪除 ${details.deletedMessages.toLocaleString('zh-TW')} 則`);
+  if(details.retentionDays!==undefined)parts.push(details.retentionDays?`封存保留 ${details.retentionDays} 天`:'封存不限天數');
   if(details.gatewayEnabled!==undefined)parts.push(details.gatewayEnabled?'AI 閘道可使用':'AI 閘道已暫停');
   if(details.intervalSeconds!==undefined)parts.push(`更新間隔 ${details.intervalSeconds} 秒`);
   if(details.pollTimeoutMs!==undefined)parts.push(`逾時門檻 ${details.pollTimeoutMs/1000} 秒`);

@@ -462,6 +462,7 @@ body:has(dialog[open]){overflow:hidden}
 .streams{display:flex;flex-wrap:wrap;gap:6px}
 .stream{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 10px;border-radius:999px;background:var(--surface-2);color:var(--text-2);font-size:12px;font-weight:550;white-space:nowrap;cursor:default}
 .interval{display:flex;align-items:center;gap:6px;margin-left:auto;color:var(--text-3);font-size:12.5px}
+.interval+.interval{margin-left:0}
 .interval input{width:64px;height:30px;padding:0 6px;border-radius:8px;text-align:center;font-size:13px}
 .interval .btn{opacity:0;transform:scale(.9);pointer-events:none;transition:opacity .2s,transform .25s var(--spring)}
 .interval.dirty .btn{opacity:1;transform:none;pointer-events:auto}

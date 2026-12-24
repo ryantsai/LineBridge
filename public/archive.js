@@ -61,7 +61,9 @@ export function createArchive({api,action,escape,when,short,getState,openChat}){
   form.addEventListener('change',invalidate);
   $('#archive-clear-time').addEventListener('click',()=>{form.elements.startTime.value='';form.elements.endTime.value='';invalidate();$('#archive-status').textContent='已清除時間範圍，請重新搜尋。';});
   $('#archive-more').addEventListener('click',()=>action(()=>search(true)));
-  return {render,async open(accountId,chatId){
+  // Shown and in-flight results may hold deleted messages.
+  function purged(){invalidate();results=[];$('#archive-results').replaceChildren();$('#archive-status').textContent='';}
+  return {render,purged,async open(accountId,chatId){
     ++searchGeneration;
     render();form.elements.accountId.value=accountId;await chats();
     if(form.elements.accountId.value!==accountId)return;

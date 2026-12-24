@@ -1,4 +1,5 @@
 import { randomBytes, createHash, createHmac } from 'node:crypto';
+import {setTimeout as pause} from 'node:timers/promises';
 import { z } from 'zod';
 import QRCode from 'qrcode';
 import { VaultStorage } from './vault.mjs';
@@ -8,7 +9,7 @@ import { capture, cachedNames, enrich, inboxMessages, monitorStatus } from './in
 import { fail, HubError, SendRejectedError, publicError, asHubError, invalid } from './errors.mjs';
 import {initializeSearch,searchInput,searchArchive,normalizeText} from './search.mjs';
 import {ACCOUNT_CHECK_TIMEOUT_MS,ACCOUNT_CHECK_INTERVAL_MS,accountDiagnostic,accountRetryDelay} from './account-health.mjs';
-import {refreshIntervalSeconds,automaticDiscoveryDelayMs,MIN_REFRESH_INTERVAL_SECONDS,MAX_REFRESH_INTERVAL_SECONDS} from './monitor-policy.mjs';
+import {refreshIntervalSeconds,automaticDiscoveryDelayMs,MIN_REFRESH_INTERVAL_SECONDS,MAX_REFRESH_INTERVAL_SECONDS,MAX_RETENTION_DAYS,RETENTION_CLEANUP_INTERVAL_MS,retentionDays,retentionCutoff} from './monitor-policy.mjs';
 import {DebugLogging} from './debug-logging.mjs';
 import {validateFlex,assertFlexTransport} from './flex.mjs';
 import {imageResult,audioResult,archivedMedia} from './media.mjs';
@@ -35,6 +36,10 @@ export function loginMode(input={}){
   if(typeof input.password!=='string'||input.password.length>128||!LOGIN_PASSWORD.test(input.password))invalid('password','LINE email login needs at least 8 ASCII letters, digits or symbols, without spaces.');
   return {email,password:input.password};
 }
+const purgeInput=z.object({confirmed:z.literal(true),sequence:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)}).strict();
+const retentionLimit=z.number().int().min(0).max(MAX_RETENTION_DAYS),archiveCount=z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const retentionInput=z.object({retentionDays:retentionLimit,confirmed:z.literal(true).optional(),preview:z.object({currentDays:retentionLimit,before:z.iso.datetime({precision:3}),messages:archiveCount,sequence:archiveCount}).strict().optional()}).strict();
+const RETENTION_BATCH=100,RETENTION_PAUSE_MS=20,RETENTION_PREVIEW_MAX_AGE_MS=3600000;
 const localAccessInput=z.object({read:z.boolean(),send:z.boolean()}).strict();
 export const adminActor={id:'local-admin',admin:true};
 export const localActor=Object.freeze({id:'local-agent',local:true});
@@ -62,7 +67,7 @@ export class Hub {
     initializeSearch(store,vault);
     this.worker=new ProtocolWorker(store,vault,(id,chat,message)=>this.capture(id,chat,message));
     this.driverFactory=driverFactory ?? ((a,s,e)=>a.kind==='demo' ? new DemoDriver() : this.worker.driver(a,e));
-    this.runtime=new Map();this.queues=new Map();this.monitorQueues=new Map();this.rates=new Map();this.stopping=false;
+    this.runtime=new Map();this.queues=new Map();this.retentionChanges=new Map();this.monitorQueues=new Map();this.rates=new Map();this.stopping=false;
     // The gateway sets the live authentication mode; jitter spreads reconnect retries.
     this.authentication=()=>'token';this.jitter=()=>0.8+0.4*Math.random();
   }
@@ -138,6 +143,8 @@ export class Hub {
     if(this.rates.size>1000) for(const [k,v] of this.rates) if(now-v.at>60000) this.rates.delete(k);
   }
   async initialize() {
+    // Reconnecting can take long, and clean-up covers disconnected accounts, so it does not wait for it.
+    if(!this.stopping){this.retentionTimer=setInterval(()=>quietly(()=>{this.cleanExpired()?.catch(()=>{});}),RETENTION_CLEANUP_INTERVAL_MS);this.retentionTimer.unref();}
     await Promise.allSettled(this.store.accounts().filter(a=>a.connected || a.kind==='demo').map(a=>this.connect(a.id,false)));
     if(this.stopping)return;
     this.timer=setInterval(()=>{void this.healthcheck();},ACCOUNT_CHECK_INTERVAL_MS);this.timer.unref();
@@ -199,7 +206,7 @@ export class Hub {
     if(forget) this.store.deleteSecrets(id);
     this.store.audit('local-admin',forget?'account.forget':'account.disconnect',id,null,'ok');
   }
-  remove(id) {this.disconnect(id,true);this.store.removeAccount(id);this.runtime.delete(id);}
+  remove(id) {this.disconnect(id,true);const walCleared=this.store.removeAccount(id);this.runtime.delete(id);return walCleared;}
   capture(id,chat,message){return capture(this.store,this.vault,id,chat,message);}
   async monitor(id,enabled,{expectedRevision,restore=false}={}){
     const account=this.record(id);
@@ -269,7 +276,7 @@ export class Hub {
     // so sparse rooms in a busy account never scan the whole account.
     const rows=this.store.db.prepare(`SELECT m.*,c.name,c.kind FROM messages m ${scope?'INDEXED BY messages_chat ':''}JOIN chats c ON c.account_id=m.account_id AND c.id=m.chat_id WHERE m.account_id=? AND c.enabled=1 AND m.seq>? ${scope?`AND m.chat_id IN (${scope.map(()=>'?').join(',')})`:''} ORDER BY m.seq LIMIT ?`).all(id,after,...(scope??[]),limit),names=cachedNames(this.store,this.vault,id);
     const events=rows.map(row=>({sequence:row.seq,accountId:id,chatId:row.chat_id,chatName:row.name,chatKind:row.kind,receivedAt:row.at,message:enrich(this.vault.unseal(row.cipher,`message:${row.event_id}`),row.kind,names)}));
-    return {events,cursor:events.at(-1)?.sequence??after,untrustedContent:true,retention:null,notice:'Persistent local archive of monitored designated chats. Offline gaps depend on LINE replay availability.'};
+    return {events,cursor:events.at(-1)?.sequence??after,untrustedContent:true,retention:retentionDays(this.store,id)||null,notice:'Persistent local archive of monitored designated chats. Offline gaps depend on LINE replay availability.'};
   }
   search(actor,input) {
     const data=searchInput.parse(input),active=this.actor(actor);this.limit(actor);
@@ -343,6 +350,63 @@ export class Hub {
     this.store.putChat(id,chat);return this.store.chat(id,chat.id);
   }
   designate(id,chatId,enabled) {this.authorize(adminActor,id,null,chatId);if(typeof enabled!=='boolean')fail(400,'invalid_input','enabled must be a boolean.');this.store.designate(id,chatId,enabled);this.store.audit('local-admin','chat.designate',id,chatId,enabled?'enabled':'disabled');this.refreshReceiver(id);}
+  archivePreview(id,chatId) {this.record(id);const chat=this.store.chat(id,chatId);if(!chat)fail(404,'chat_not_found','Refresh the chat list and try again.');return {accountId:id,chatId,name:chat.name,...this.store.archived(id,chatId)};}
+  // The previewed sequence bounds the deletion, so a message that arrives after the preview is never deleted unseen.
+  purgeArchive(id,chatId,input) {const {sequence}=purgeInput.parse(input);this.archivePreview(id,chatId);return this.store.purgeArchive(id,chatId,sequence);}
+  retentionPreview(id,days) {
+    retentionLimit.parse(days);this.record(id);const before=retentionCutoff(days);
+    return {accountId:id,currentDays:retentionDays(this.store,id),retentionDays:days,before,...this.store.expired(id,before)};
+  }
+  async setRetention(id,input) {
+    const {retentionDays:days,confirmed,preview}=retentionInput.parse(input);this.record(id);
+    const changed=()=>fail(409,'retention_changed','The archive or its limit changed since the preview. Preview again and confirm the new count.');
+    const stricter=this.store.transaction(()=>{
+      const current=retentionDays(this.store,id),stricter=days>0&&(!current||days<current);
+      if(preview&&preview.currentDays!==current)changed();
+      if(stricter){
+        if(!confirmed||!preview)fail(409,'retention_confirmation_required','Preview this limit, then confirm the number of messages it deletes.');
+        // The cutoff's age ties the preview to these days and to a recent moment.
+        const age=Date.parse(retentionCutoff(days))-Date.parse(preview.before),found=this.store.expired(id,preview.before,preview.sequence);
+        if(!(age>=0&&age<=RETENTION_PREVIEW_MAX_AGE_MS)||found.messages!==preview.messages||found.sequence!==preview.sequence)changed();
+      }
+      if(days!==current){this.retentionChanges.set(id,(this.retentionChanges.get(id)??0)+1);this.store.setSetting(`archiveRetentionDays:${id}`,days);this.store.audit('local-admin','account.archive-retention',id,null,'ok',{retentionDays:days});}
+      return stricter;
+    });
+    if(!stricter)return {accountId:id,retentionDays:days,deleted:0,complete:true,walCleared:true};
+    const change=this.retentionChanges.get(id),result=await this.cleanupQueue(()=>this.expire(id,days,change,'local-admin',preview.before,preview.sequence));
+    return {accountId:id,retentionDays:days,...result,walCleared:this.store.truncateWal()};
+  }
+  // One clean-up at a time; drain() waits for the last one.
+  cleanupQueue(job) {
+    const run=(this.retentionJob??Promise.resolve()).catch(()=>{}).then(job).finally(()=>{if(this.retentionJob===run)this.retentionJob=null;});
+    return this.retentionJob=run;
+  }
+  cleanExpired() {
+    if(this.stopping||this.retentionJob)return;
+    // A limit confirmed from now on belongs to its own queued clean-up.
+    const limits=this.store.accounts().map(a=>[a.id,retentionDays(this.store,a.id),this.retentionChanges.get(a.id)]);
+    return this.cleanupQueue(async()=>{
+      let limited=false;
+      for(const [id,days,change] of limits){
+        if(this.stopping)return;
+        if(!days)continue;
+        limited=true;await this.expire(id,days,change,'system',retentionCutoff(days),Number.MAX_SAFE_INTEGER);
+      }
+      if(limited&&!this.stopping)this.store.withoutWaiting(()=>this.store.truncateWal());
+    });
+  }
+  // After every pause the store may be closing or the limit changed, even away and back: either ends this run.
+  async expire(id,days,change,actor,before,sequence) {
+    const write=job=>actor==='system'?this.store.withoutWaiting(job):job();let run={deleted:0};
+    try{
+      do{
+        if(this.stopping||this.retentionChanges.get(id)!==change||retentionDays(this.store,id)!==days)return {deleted:run.deleted,complete:false};
+        run=write(()=>this.store.purgeExpired(id,before,sequence,RETENTION_BATCH,actor,run));
+        if(run.changes)await pause(RETENTION_PAUSE_MS);
+      }while(run.changes===RETENTION_BATCH);
+      return {deleted:run.deleted,complete:true};
+    }catch{quietly(()=>write(()=>this.store.audit(actor,'archive.retention-cleanup',id,null,'failed',{failureKind:'storage'})));return {deleted:run.deleted,complete:false};}
+  }
   // Optional filters: query is a case-insensitive (NFKC) name substring; kind is direct, group or openchat.
   chats(actor,id,{query,kind}={}) {
     this.authorize(actor,id,'read');this.limit(actor);const active=this.actor(actor);
@@ -558,11 +622,11 @@ export class Hub {
   async healthcheck() {await Promise.allSettled([...this.runtime].map(([id,r])=>this.probeAccount(id,r)));}
   async drain() {
     if(this.draining)return this.draining;
-    this.stopping=true;clearInterval(this.timer);for(const r of this.runtime.values())this.cancelHealth(r);
+    this.stopping=true;clearInterval(this.timer);clearInterval(this.retentionTimer);for(const r of this.runtime.values())this.cancelHealth(r);
     this.draining=(async()=>{
-      await Promise.all([this.worker.drain(),Promise.allSettled([...this.queues.values()].map(q=>q.tail)),Promise.allSettled([...this.monitorQueues.values()])]);
+      await Promise.all([this.worker.drain(),Promise.allSettled([...this.queues.values()].map(q=>q.tail)),Promise.allSettled([...this.monitorQueues.values()]),Promise.allSettled([this.retentionJob])]);
       for(const r of this.runtime.values())r.driver?.stop();
     })();return this.draining;
   }
-  close() {this.stopping=true;clearInterval(this.timer);for(const r of this.runtime.values()){this.cancelHealth(r);r.driver?.stop();}this.worker.close();}
+  close() {this.stopping=true;clearInterval(this.timer);clearInterval(this.retentionTimer);for(const r of this.runtime.values()){this.cancelHealth(r);r.driver?.stop();}this.worker.close();}
 }

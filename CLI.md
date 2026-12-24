@@ -108,7 +108,10 @@ Limits and gaps:
   `media_unavailable`; network errors remain sanitized upstream errors.
 - No server media cache/disk files, arbitrary URL proxy, automatic retry or
   pagination. Bytes live for the request; descriptors use existing encrypted
-  archive retention (until account removal).
+  archive retention (until the user
+  [deletes that chat's archive](SEARCH.md#deleting-one-chats-archive), its
+  [retention limit](SEARCH.md#archive-retention-limit) expires or the account is
+  removed).
 
 Example `flex.json`:
 
@@ -253,7 +256,7 @@ linebridge search --profile work --query-file query.txt --mode phrase --account 
 
 `refresh --account ACCOUNT_ID --chat CHAT_ID` immediately fetches recent messages from LINE for that explicitly selected chat, regardless of the automatic interval or whether monitoring is enabled. It uses the existing message endpoint with `fresh=true`, requires read permission and current designation, and returns the same bounded message JSON as `read`. An upstream failure returns an error instead of falling back to cached-only messages. It does not restart receivers, reset monitoring cursors, send read receipts, archive historical messages, or change the interval. The gateway still serializes requests per account and enforces its own request limits. `events` reads the saved archive and does not trigger a LINE refresh.
 
-For events, persist the returned nonnegative safe-integer `cursor`, then pass it as `--after`. To start near the newest events instead of the oldest, set the first `--after` to `accounts[].monitor.lastSequence` minus the number wanted (minimum 0). Sequence numbers are shared across accounts, so that window can hold fewer events; `--after 0` pages from the oldest archived event. The CLI does not start a watch/background poll. For search, while `hasMore` is true, pass `nextBefore` as `--before` with the same query/filters, **even after a page with zero matches**. The client does not auto-page. Search covers saved messages in currently permitted, designated chats, with no LINE read receipt.
+For events, persist the returned nonnegative safe-integer `cursor`, then pass it as `--after`. To start near the newest events instead of the oldest, set the first `--after` to `accounts[].monitor.lastSequence` minus the number wanted (minimum 0). Sequence numbers are shared across accounts, so that window can hold fewer events; `--after 0` pages from the oldest archived event. `retention` in `events` and in `accounts[].monitor` is the number of days messages are kept after being archived, or `null` for no limit; only the dashboard can change it, and expired events are no longer returned (see [retention limit](SEARCH.md#archive-retention-limit)). The CLI does not start a watch/background poll. For search, while `hasMore` is true, pass `nextBefore` as `--before` with the same query/filters, **even after a page with zero matches**. The client does not auto-page. Search covers saved messages in currently permitted, designated chats, with no LINE read receipt.
 
 Search accepts exactly one of `--query`, `--query-file UTF8_FILE` or `--query-stdin`. Queries need 1-200 characters with the gateway's `all`/`phrase` semantics. See [archive search](SEARCH.md).
 

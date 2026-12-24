@@ -1,10 +1,14 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 
+// Expiry goes by archive time. The bounds drop five-digit, negative and epoch-reset years and
+// text that is no date: those come from a broken clock and must never delete anything.
+const EXPIRED="account_id=? AND at>='2000' AND at<? AND julianday(at) IS NOT NULL AND seq<=?";
+
 export class Store {
   constructor(path) {
     this.db = new DatabaseSync(path,{timeout:5000});
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;
       CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,label TEXT NOT NULL,kind TEXT NOT NULL,device TEXT NOT NULL,connected INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS secrets(account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,key TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(account_id,key));
       CREATE TABLE IF NOT EXISTS chats(account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,id TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account_id,id));
@@ -16,12 +20,15 @@ export class Store {
       CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT NOT NULL UNIQUE,account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,chat_id TEXT NOT NULL,message_id TEXT NOT NULL,cipher TEXT NOT NULL,at TEXT NOT NULL,UNIQUE(account_id,chat_id,message_id));
       CREATE INDEX IF NOT EXISTS messages_chat ON messages(account_id,chat_id,seq);
       CREATE VIRTUAL TABLE IF NOT EXISTS message_search USING fts5(terms,content='',contentless_delete=1,detail=none,tokenize='ascii');
-      CREATE TRIGGER IF NOT EXISTS messages_search_delete AFTER DELETE ON messages BEGIN DELETE FROM message_search WHERE rowid=old.seq; END;`);
+      CREATE TRIGGER IF NOT EXISTS messages_search_delete AFTER DELETE ON messages BEGIN DELETE FROM message_search WHERE rowid=old.seq; END;
+      CREATE TABLE IF NOT EXISTS archive_tombstones(account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,chat_id TEXT NOT NULL,message_id TEXT NOT NULL,PRIMARY KEY(account_id,chat_id,message_id)) WITHOUT ROWID;
+      CREATE TRIGGER IF NOT EXISTS messages_tombstone BEFORE INSERT ON messages WHEN EXISTS(SELECT 1 FROM archive_tombstones WHERE account_id=new.account_id AND chat_id=new.chat_id AND message_id=new.message_id) BEGIN SELECT RAISE(IGNORE); END;`);
     if(!this.db.prepare('PRAGMA table_info(audit)').all().some(column=>column.name==='details'))this.db.exec('ALTER TABLE audit ADD COLUMN details TEXT');
     if(!this.db.prepare('PRAGMA table_info(messages)').all().some(column=>column.name==='message_time'))this.db.exec('ALTER TABLE messages ADD COLUMN message_time INTEGER');
     this.db.exec('CREATE INDEX IF NOT EXISTS messages_time ON messages(account_id,message_time,seq)');
     // Entries are (account_id, rowid=seq): account polls walk in sequence order and status counts stay index-only.
     this.db.exec('CREATE INDEX IF NOT EXISTS messages_account ON messages(account_id)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS messages_archived ON messages(account_id,at)');
     // A process crash after dispatch leaves an unknown outcome; never resend it automatically.
     this.db.prepare("UPDATE sends SET state='unknown' WHERE state='pending'").run();
   }
@@ -33,7 +40,37 @@ export class Store {
     return this.account(id);
   }
   connect(id, value) { this.db.prepare('UPDATE accounts SET connected=? WHERE id=?').run(value ? 1 : 0,id); }
-  removeAccount(id) { this.db.prepare('DELETE FROM accounts WHERE id=?').run(id); }
+  // The deletion is already committed when the WAL is truncated, so a busy or failed
+  // checkpoint returns false (old ciphertext may remain on disk) instead of throwing.
+  truncateWal() { try{return this.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy===0;}catch{return false;} }
+  // For synchronous background work: gives up at once instead of blocking the service on another program's lock.
+  withoutWaiting(job) { const {timeout}=this.db.prepare('PRAGMA busy_timeout').get();this.db.exec('PRAGMA busy_timeout=0');try{return job();}finally{this.db.exec(`PRAGMA busy_timeout=${timeout}`);} }
+  removeAccount(id) { this.db.prepare('DELETE FROM accounts WHERE id=?').run(id);return this.truncateWal(); }
+  archived(account,chat) { return {...this.db.prepare('SELECT COUNT(*) AS messages,COALESCE(MAX(seq),0) AS sequence FROM messages WHERE account_id=? AND chat_id=?').get(account,chat)}; }
+  expired(account,before,sequence=Number.MAX_SAFE_INTEGER) { return {...this.db.prepare(`SELECT COUNT(*) AS messages,COALESCE(MAX(seq),0) AS sequence FROM messages WHERE ${EXPIRED}`).get(account,before,sequence)}; }
+  // Call inside a transaction, with the audit record. The tombstones make the messages_tombstone
+  // trigger refuse the same messages on every later insert.
+  bury(filter,args) {
+    this.db.prepare(`INSERT OR IGNORE INTO archive_tombstones SELECT account_id,chat_id,message_id FROM messages WHERE ${filter}`).run(...args);
+    return this.db.prepare(`DELETE FROM messages WHERE ${filter}`).run(...args).changes;
+  }
+  purgeArchive(account,chat,sequence) {
+    const deleted=this.transaction(()=>{
+      const changes=this.bury('account_id=? AND chat_id=? AND seq<=?',[account,chat,sequence]);
+      this.audit('local-admin','chat.archive-purge',account,chat,'ok',{deletedMessages:changes});return changes;
+    });
+    return {deleted,walCleared:this.truncateWal()};
+  }
+  // Deletes at most limit expired messages. A run passes its progress back in, so all its
+  // batches share one audit record that always matches what was committed.
+  purgeExpired(account,before,sequence,limit,actor,{deleted=0,entry}={}) {
+    return this.transaction(()=>{
+      const changes=this.bury(`seq IN (SELECT seq FROM messages WHERE ${EXPIRED} ORDER BY at,seq LIMIT ${limit})`,[account,before,sequence]);
+      deleted+=changes;
+      if(changes){if(entry)this.db.prepare('UPDATE audit SET details=? WHERE id=?').run(JSON.stringify({deletedMessages:deleted}),entry);else entry=this.audit(actor,'archive.retention-cleanup',account,null,'ok',{deletedMessages:deleted});}
+      return {changes,deleted,entry};
+    });
+  }
   secret(id,key) { return this.db.prepare('SELECT value FROM secrets WHERE account_id=? AND key=?').get(id,key)?.value; }
   secrets(id) { return this.db.prepare('SELECT key,value FROM secrets WHERE account_id=?').all(id); }
   putSecret(id,key,value) { this.db.prepare('INSERT INTO secrets VALUES(?,?,?) ON CONFLICT(account_id,key) DO UPDATE SET value=excluded.value').run(id,key,value); }
@@ -57,11 +94,11 @@ export class Store {
   revoke(id) { this.db.prepare('UPDATE tokens SET revoked=1 WHERE id=?').run(id);this.setSetting(`tokenRevocation:${id}`,this.setting(`tokenRevocation:${id}`,0)+1); }
   touchToken(id) { this.db.prepare('UPDATE tokens SET last_used=? WHERE id=?').run(new Date().toISOString(),id); }
   audit(actor,action,account,chat,outcome,details=null) {
-    this.db.prepare('INSERT INTO audit(id,at,actor,action,account_id,chat_id,outcome,details) VALUES(?,?,?,?,?,?,?,?)').run(randomUUID(),new Date().toISOString(),actor,action,account ?? null,chat ?? null,outcome,details===null?null:JSON.stringify(details));
+    const id=randomUUID();this.db.prepare('INSERT INTO audit(id,at,actor,action,account_id,chat_id,outcome,details) VALUES(?,?,?,?,?,?,?,?)').run(id,new Date().toISOString(),actor,action,account ?? null,chat ?? null,outcome,details===null?null:JSON.stringify(details));
     // System debug records arrive every few seconds; cap them separately so they
     // never evict the security trail (logins, grants, setup changes, revocations).
     const debug=actor==='system'&&action.startsWith('debug.');
-    this.db.exec(`DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE ${debug?'':'NOT '}(actor='system' AND action LIKE 'debug.%') ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 2000)`);
+    this.db.exec(`DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE ${debug?'':'NOT '}(actor='system' AND action LIKE 'debug.%') ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 2000)`);return id;
   }
   audits(limit=80) { return this.db.prepare('SELECT * FROM audit ORDER BY at DESC,rowid DESC LIMIT ?').all(limit).map(({details,...row})=>({...row,...(details?{details:JSON.parse(details)}:{})})); }
   send(actor,key) { return this.db.prepare('SELECT * FROM sends WHERE actor=? AND key=?').get(actor,key); }

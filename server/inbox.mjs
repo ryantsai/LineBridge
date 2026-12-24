@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {fail} from './errors.mjs';
 import {indexMessage} from './search.mjs';
-import {MONITOR_STALE_AFTER_MS,refreshIntervalSeconds} from './monitor-policy.mjs';
+import {MONITOR_STALE_AFTER_MS,refreshIntervalSeconds,retentionDays} from './monitor-policy.mjs';
 
 export function capture(store,vault,account,chat,message){
   if(!message||typeof message.id!=='string'||!message.id||message.id.length>150||JSON.stringify(message).length>100000)fail(502,'invalid_message','Invalid incoming message.');
@@ -28,7 +28,7 @@ export function inboxMessages(store,vault,account,chat,limit){
   return store.db.prepare('SELECT event_id,cipher FROM messages WHERE account_id=? AND chat_id=? ORDER BY seq DESC LIMIT ?').all(account,chat,limit).reverse().map(row=>enrich(vault.unseal(row.cipher,`message:${row.event_id}`),kind,names));
 }
 export function monitorStatus(store,account,streams={},connectionStatus='connected',chatIds){
-  const enabled=store.setting(`monitor:${account}`,false),now=Date.now(),intervalSeconds=refreshIntervalSeconds(store),staleAfterMs=intervalSeconds*1000+MONITOR_STALE_AFTER_MS;
+  const enabled=store.setting(`monitor:${account}`,false),retention=retentionDays(store,account)||null,now=Date.now(),intervalSeconds=refreshIntervalSeconds(store),staleAfterMs=intervalSeconds*1000+MONITOR_STALE_AFTER_MS;
   const demo=store.account(account)?.kind==='demo',chats=store.chats(account).filter(c=>c.enabled&&(!chatIds||chatIds.includes(c.id)));
   // Include every designated stream, even before its first event, so one active
   // room cannot hide another room that never started or stopped responding.
@@ -46,5 +46,5 @@ export function monitorStatus(store,account,streams={},connectionStatus='connect
   // Counts come from a covering index; the latest time is the capture time of the newest
   // sequence (one row lookup), never a read of every archived row.
   const counts=store.db.prepare(`SELECT t.n AS storedMessages,t.s AS lastSequence,(SELECT at FROM messages WHERE seq=t.s) AS lastMessage FROM (SELECT COUNT(*) AS n,COALESCE(MAX(seq),0) AS s FROM messages WHERE account_id=? ${chatIds?`AND chat_id IN (${chatIds.map(()=>'?').join(',')})`:''}) t`).get(account,...(chatIds??[]));
-  return {enabled,status:!enabled?'off':connectionStatus!=='connected'?'disconnected':values.some(v=>v.health==='retrying')?'retrying':values.some(v=>['running','polling'].includes(v.status))?'running':'waiting',health,checkedAt:new Date(now).toISOString(),intervalSeconds,staleAfterMs,streams,...counts,retention:null,retentionPolicy:'until_account_removed',searchable:true};
+  return {enabled,status:!enabled?'off':connectionStatus!=='connected'?'disconnected':values.some(v=>v.health==='retrying')?'retrying':values.some(v=>['running','polling'].includes(v.status))?'running':'waiting',health,checkedAt:new Date(now).toISOString(),intervalSeconds,staleAfterMs,streams,...counts,retention,retentionPolicy:retention?'days_since_archived':'until_account_removed',searchable:true};
 }
