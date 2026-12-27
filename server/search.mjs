@@ -38,13 +38,13 @@ export function searchArchive(store,vault,input,accountIds,admin=false,grants=[]
   // The FTS rowid is the message sequence (m.seq=rowid). CROSS JOIN keeps FTS5 the outer loop, streaming
   // matches newest-first until the page fills: no sort of every match, and no per-message probes of a
   // descending FTS5 cursor (each probe rereads the doclist, which made paged scoped searches quadratic).
-  const candidates=store.db.prepare(`SELECT m.*,c.name,c.kind FROM message_search CROSS JOIN messages m ON m.seq=message_search.rowid CROSS JOIN chats c ON c.account_id=m.account_id AND c.id=m.chat_id WHERE ${filters.join(' AND ')} ORDER BY message_search.rowid DESC LIMIT 501`).all(...args);
+  const candidates=store.db.prepare(`SELECT m.*,c.name,c.kind FROM message_search CROSS JOIN messages m ON m.seq=message_search.rowid CROSS JOIN chats c ON c.account_id=m.account_id AND c.id=m.chat_id WHERE ${filters.join(' AND ')} ORDER BY message_search.rowid DESC LIMIT 501`).iterate(...args);
   const results=[];let scanned=0,last;
-  for(const row of candidates.slice(0,500)){
+  for(const row of candidates){
+    // 滿頁或已檢查 500 筆後，多讀的一筆只用來判斷是否有下一頁，不解密也不推進游標。
+    if(results.length===input.limit||scanned===500)return {results,hasMore:true,nextBefore:last,scanned};
     scanned++;last=row.seq;const message=vault.unseal(row.cipher,`message:${row.event_id}`),text=normalizeText(message.text);
     if(terms.every(term=>text.includes(term)))results.push({sequence:row.seq,accountId:row.account_id,chatId:row.chat_id,chatName:row.name,chatKind:row.kind,receivedAt:row.at,message});
-    if(results.length===input.limit)break;
   }
-  const hasMore=candidates.length>scanned;
-  return {results,hasMore,nextBefore:hasMore?last:null,scanned};
+  return {results,hasMore:false,nextBefore:null,scanned};
 }

@@ -56,12 +56,30 @@ test('archive search enforces read grants, designation, revocation and pause wit
   assert.throws(()=>hub.search(adminActor,{query:'x',limit:101}));
 });
 
+test('a full search page reads just one more candidate and leaves it for the next page',async t=>{
+  const {hub,store,add}=await setup(t);
+  const oldest=add('needle'),middle=add('needle'),newest=add('needle'),visited=[];
+  // 用暫存檢視表記錄 SQLite 實際讀到的列，避免依賴計時或只檢查解密次數。
+  store.db.function('visit',seq=>{visited.push(seq);return 1;});
+  store.db.exec('CREATE TEMP VIEW messages AS SELECT * FROM main.messages WHERE visit(seq)');
+  const first=hub.search(adminActor,{query:'needle',limit:1});
+  assert.deepEqual(visited,[newest,middle]);
+  assert.deepEqual(first.results.map(r=>r.sequence),[newest]);
+  assert.equal(first.scanned,1);assert.equal(first.hasMore,true);assert.equal(first.nextBefore,newest);
+  const last=hub.search(adminActor,{query:'needle',limit:2,before:first.nextBefore});
+  assert.deepEqual(last.results.map(r=>r.sequence),[middle,oldest]);
+  assert.equal(last.scanned,2);assert.equal(last.hasMore,false);assert.equal(last.nextBefore,null);
+});
+
 test('newest-first pagination skips substring false positives and never loses candidates',async t=>{
-  const {hub,add}=await setup(t);add('abcdef');
+  const {hub,add}=await setup(t),match=add('abcdef');
   // Contains every trigram, but not the requested phrase. No plaintext FTS positions.
   for(let i=0;i<502;i++)add('abc bcd cde def');
   const first=hub.search(adminActor,{query:'abcdef',limit:1});assert.equal(first.results.length,0);assert.equal(first.scanned,500);assert.equal(first.hasMore,true);
   const second=hub.search(adminActor,{query:'abcdef',limit:1,before:first.nextBefore});assert.equal(second.results.length,1);assert.equal(second.results[0].message.text,'abcdef');assert.equal(second.hasMore,false);
+  const exact=hub.search(adminActor,{query:'abcdef',limit:1,before:match+500});
+  assert.deepEqual(exact.results.map(r=>r.sequence),[match]);
+  assert.equal(exact.scanned,500);assert.equal(exact.hasMore,false);assert.equal(exact.nextBefore,null);
   add('abcdef last');const a=hub.search(adminActor,{query:'abcdef',limit:1});assert.equal(a.hasMore,true);
   const b=hub.search(adminActor,{query:'abcdef',limit:10,before:a.nextBefore});assert.ok(b.results.every(r=>r.sequence<a.results[0].sequence));
 });
