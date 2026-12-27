@@ -38,7 +38,12 @@ async function archive(t){
 // Run a hub call and collect the plan of each prepared statement whose SQL matches.
 function plans(store,pattern,run){
   const prepare=store.db.prepare.bind(store.db),details=[];
-  store.db.prepare=sql=>{const statement=prepare(sql);if(!pattern.test(sql))return statement;return {get:(...args)=>{details.push(...prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map(r=>r.detail));return statement.get(...args);},all:(...args)=>{details.push(...prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map(r=>r.detail));return statement.all(...args);}};};
+  store.db.prepare=sql=>{
+    const statement=prepare(sql);if(!pattern.test(sql))return statement;
+    // 保留原本的取列方式，避免查詢計畫測試把逐筆讀取變成一次載入。
+    const trace=method=>(...args)=>{details.push(...prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map(r=>r.detail));return statement[method](...args);};
+    return {get:trace('get'),all:trace('all'),iterate:trace('iterate')};
+  };
   try{run();}finally{delete store.db.prepare;}
   assert.ok(details.length,`No statement matched ${pattern}`);return details;
 }
